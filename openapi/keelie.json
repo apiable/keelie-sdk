@@ -5180,6 +5180,26 @@
             "title": "Auto Reload Card Saved",
             "type": "boolean"
           },
+          "auto_reload_paused": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_limit",
+                  "spend_limit",
+                  "auto_top_up_limit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the automatic top-up buys nothing this month, though it is on. `spend_limit`: the Consumer used their whole spend limit, and their tokens stop too. `auto_top_up_limit`: the automatic top-ups of this month and one more `pack` would pass the spend limit. `no_limit`: no spend limit applies, and keelie never charges a card with no limit. Packs the Consumer buys themselves never count. It resets at the start of each month, or when the limit is raised. `null` when the automatic top-up is off or can buy.",
+            "examples": [
+              null
+            ],
+            "title": "Auto Reload Paused"
+          },
           "auto_reload_state": {
             "$ref": "#/components/schemas/AutoReloadState",
             "description": "`ok`: keelie charges when the balance falls below the level. `pending`: a charge is on its way. `failed`: the bank refused the last charge. `action_required`: the bank wants the Consumer to confirm the charge. After `failed` or `action_required` keelie charges nothing more until a top-up with `save_for_auto_top_up` or a new `auto_reload` sets it back to `ok`.",
@@ -5411,7 +5431,7 @@
                 "type": "null"
               }
             ],
-            "description": "Fill the balance by itself: when it falls below `threshold`, keelie charges the Consumer's saved card for one `pack`. It needs a card saved by a top-up with `save_for_auto_top_up`, and a spend limit (`spend_cap` or the plan's `cost_ceiling`), with room for `threshold` plus `pack`. keelie buys at most the spend limit in credits each month, and stops when the Consumer's burn this month reaches the limit. Each change records `consent_ref` and the time again, and sets `auto_reload_state` back to `ok` after a failed charge. `null` turns it off.",
+            "description": "Fill the balance by itself: when it falls below `threshold`, keelie charges the Consumer's saved card for one `pack`. It needs a card saved by a top-up with `save_for_auto_top_up`, and a spend limit (`spend_cap` or the plan's `cost_ceiling`), with room for `threshold` plus `pack`. keelie buys at most the spend limit in credits by itself each month, and stops when the Consumer's burn this month reaches the limit. Packs the Consumer buys themselves never count. `auto_reload_paused` says why it stops. Each change records `consent_ref` and the time again, and sets `auto_reload_state` back to `ok` after a failed charge. `null` turns it off.",
             "examples": [
               {
                 "consent_ref": "terms-2026-10",
