@@ -569,6 +569,159 @@
         "title": "CatalogRead",
         "type": "object"
       },
+      "CheckoutTopUpCreate": {
+        "additionalProperties": false,
+        "description": "The pack the Consumer buys on Stripe Checkout, and where Stripe sends them after.",
+        "properties": {
+          "cancel_url": {
+            "description": "Your page that Stripe sends the Consumer to when they go back.",
+            "examples": [
+              "https://example.com/billing"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Cancel Url",
+            "type": "string"
+          },
+          "credits": {
+            "description": "How many credits the pack holds. It names one of the `credit_packs` of the subscription's plan.",
+            "examples": [
+              100
+            ],
+            "minimum": 1.0,
+            "title": "Credits",
+            "type": "integer"
+          },
+          "save_for_auto_top_up": {
+            "default": false,
+            "description": "Save the card the Consumer confirms, for automatic top-ups. Ask the Consumer first, on your page: they agree to later charges without them. When the payment succeeds, the card is saved, and a failed automatic top-up can start again.",
+            "examples": [
+              true
+            ],
+            "title": "Save For Auto Top Up",
+            "type": "boolean"
+          },
+          "success_url": {
+            "description": "Your page that Stripe sends the Consumer to after they pay. Stripe puts the session's id in place of `{CHECKOUT_SESSION_ID}`. The credits can reach the balance a few seconds after the Consumer arrives.",
+            "examples": [
+              "https://example.com/billing?paid={CHECKOUT_SESSION_ID}"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Success Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credits",
+          "success_url",
+          "cancel_url"
+        ],
+        "title": "CheckoutTopUpCreate",
+        "type": "object"
+      },
+      "CheckoutTopUpRead": {
+        "description": "A payment for a pack on Stripe's own page. Send the Consumer to `url`.\n\nThe payment is the Provider's, in the Provider's Stripe account. Stripe asks for the card,\na wallet, the billing address and a VAT ID. The credits reach the balance when Stripe says\nthe payment succeeded, not when this answers.",
+        "properties": {
+          "amount_minor": {
+            "description": "What the Consumer pays, in the minor units of `currency`.",
+            "examples": [
+              7500
+            ],
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "application_fee_minor": {
+            "description": "Apiable's part of `amount_minor`, in the same units. Stripe moves it to Apiable when the payment succeeds. Stripe's own fees are the Provider's.",
+            "examples": [
+              225
+            ],
+            "title": "Application Fee Minor",
+            "type": "integer"
+          },
+          "checkout_session_id": {
+            "description": "The id of the Checkout Session in the Provider's Stripe account.",
+            "examples": [
+              "cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Checkout Session Id",
+            "type": "string"
+          },
+          "credits": {
+            "description": "The credits the pack adds to the balance.",
+            "examples": [
+              100
+            ],
+            "title": "Credits",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The plan's currency, as Stripe writes it.",
+            "examples": [
+              "usd"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When Stripe closes the page, in UTC.",
+            "examples": [
+              "2026-12-02T08:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`open` until the Consumer pays, or the session expires.",
+            "enum": [
+              "open",
+              "complete",
+              "expired"
+            ],
+            "examples": [
+              "open"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stripe_account": {
+            "description": "The Provider's Stripe account.",
+            "examples": [
+              "acct_1Q2w3E4r5T6y"
+            ],
+            "title": "Stripe Account",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stripe's page, where the Consumer pays. `null` when the session is `complete` or `expired`: a replay can find it so. Start again with a new `Idempotency-Key`.",
+            "examples": [
+              "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "checkout_session_id",
+          "status",
+          "expires_at",
+          "stripe_account",
+          "credits",
+          "amount_minor",
+          "application_fee_minor",
+          "currency"
+        ],
+        "title": "CheckoutTopUpRead",
+        "type": "object"
+      },
       "ConsumerSignInPut": {
         "additionalProperties": false,
         "description": "The whole settings of the Provider's sign-in. A `PUT` replaces all of them.",
@@ -4943,6 +5096,193 @@
           "plan_id"
         ],
         "title": "SubscriptionChangePlan",
+        "type": "object"
+      },
+      "SubscriptionCheckoutPay": {
+        "additionalProperties": false,
+        "description": "The Consumer pays this month's fee on Stripe Checkout, and agrees to the monthly charges.",
+        "properties": {
+          "cancel_url": {
+            "description": "Your page that Stripe sends the Consumer to when they go back.",
+            "examples": [
+              "https://example.com/billing"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Cancel Url",
+            "type": "string"
+          },
+          "consent_ref": {
+            "description": "Your record that the Consumer agreed to the monthly fee: for example the version of your terms they accepted. Your terms say: the fee is charged on the 1st of each month, the first month is a share of the days left, a cancel takes effect at the end of the month with no refund, included credits expire at the end of the month unless the plan rolls them over, and credits bought in packs stay. keelie stores it with the time, because keelie makes the charge.",
+            "examples": [
+              "terms-2026-10"
+            ],
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Consent Ref",
+            "type": "string"
+          },
+          "success_url": {
+            "description": "Your page that Stripe sends the Consumer to after they pay. Stripe puts the session's id in place of `{CHECKOUT_SESSION_ID}`. The subscription can be `active` a few seconds after the Consumer arrives.",
+            "examples": [
+              "https://example.com/billing?paid={CHECKOUT_SESSION_ID}"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Success Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consent_ref",
+          "success_url",
+          "cancel_url"
+        ],
+        "title": "SubscriptionCheckoutPay",
+        "type": "object"
+      },
+      "SubscriptionCheckoutRead": {
+        "description": "This month's fee on Stripe's own page, or a free month. Send the Consumer to `url`.\n\nThe payment is the Provider's, in the Provider's Stripe account. The card is saved for the\nrenewals. The subscription is `active`, and the month's credits reach the balance, when Stripe\nsays the payment succeeded. One month has one page: every request of the month gets the same\none while it is open.",
+        "properties": {
+          "amount_minor": {
+            "description": "What the Consumer pays, in the minor units of `currency`. The first month is the share of the days left in it, rounded down.",
+            "examples": [
+              1106
+            ],
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "application_fee_minor": {
+            "description": "Apiable's part of `amount_minor`, in the same units. Stripe moves it to Apiable when the payment succeeds. Stripe's own fees are the Provider's.",
+            "examples": [
+              33
+            ],
+            "title": "Application Fee Minor",
+            "type": "integer"
+          },
+          "checkout_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the Checkout Session in the Provider's Stripe account.",
+            "examples": [
+              "cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Checkout Session Id"
+          },
+          "credits": {
+            "description": "The credits the month grants when it is paid.",
+            "examples": [
+              2258
+            ],
+            "title": "Credits",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The plan's currency, as Stripe writes it.",
+            "examples": [
+              "usd"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When Stripe closes the page, in UTC.",
+            "examples": [
+              "2026-12-02T08:00:00Z"
+            ],
+            "title": "Expires At"
+          },
+          "free": {
+            "description": "`true` when the month cost less than Stripe charges: it is paid already, and there is no page. No card is saved, so the Consumer pays again next month.",
+            "examples": [
+              false
+            ],
+            "title": "Free",
+            "type": "boolean"
+          },
+          "period": {
+            "description": "The month this pays, `YYYY-MM` in UTC.",
+            "examples": [
+              "2026-10"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "complete",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`open` until the Consumer pays, or the session expires. `null` when free.",
+            "examples": [
+              "open"
+            ],
+            "title": "Status"
+          },
+          "stripe_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Provider's Stripe account.",
+            "examples": [
+              "acct_1Q2w3E4r5T6y"
+            ],
+            "title": "Stripe Account"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stripe's page, where the Consumer pays. `null` for a free month, and when the session is `complete` or `expired`: a replay can find it so.",
+            "examples": [
+              "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "period",
+          "amount_minor",
+          "application_fee_minor",
+          "currency",
+          "credits",
+          "free"
+        ],
+        "title": "SubscriptionCheckoutRead",
         "type": "object"
       },
       "SubscriptionCreate": {
@@ -13607,6 +13947,338 @@
           }
         ],
         "summary": "Move a subscription to another plan at the start of next month",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:check-out-pay": {
+      "post": {
+        "operationId": "checkOutPaySubscription",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "consent": {
+                  "summary": "A Consumer pays the first month on Stripe's page",
+                  "value": {
+                    "cancel_url": "https://example.com/billing",
+                    "consent_ref": "terms-2026-10",
+                    "success_url": "https://example.com/billing?paid={CHECKOUT_SESSION_ID}"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionCheckoutPay"
+              }
+            }
+          },
+          "description": "The Consumer's consent to the monthly fee, and your pages for after Stripe's.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionCheckoutRead"
+                }
+              }
+            },
+            "description": "A Stripe Checkout page in the Provider's Stripe account, or a free month. Send the Consumer to `url`. The subscription is `active` when Stripe says the payment succeeded."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`nothing-to-pay` when the plan has no fee, this month's fee is paid, or its payment is being processed. `subscription-not-active` when the subscription is canceled or suspended. `payments-not-ready` when the Provider's Stripe account cannot take charges. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`top-up-too-small`, the same code as a pack's, when a whole month's fee is below Stripe's minimum. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stripe did not answer. `Retry-After` says when. A retry with the same `Idempotency-Key` makes no second page."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Start the payment of this month's fee on Stripe's own page",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:check-out-top-up": {
+      "post": {
+        "operationId": "checkOutTopUpSubscription",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "pack": {
+                  "summary": "A Consumer buys the pack of 100 credits on Stripe's page",
+                  "value": {
+                    "cancel_url": "https://example.com/billing",
+                    "credits": 100,
+                    "success_url": "https://example.com/billing?paid={CHECKOUT_SESSION_ID}"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutTopUpCreate"
+              }
+            }
+          },
+          "description": "The pack, named by its credits, and your pages for after Stripe's.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutTopUpRead"
+                }
+              }
+            },
+            "description": "A Stripe Checkout page in the Provider's Stripe account. Send the Consumer to `url`. The credits reach the balance when Stripe says the payment succeeded."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active. `payments-not-ready` when the Provider's Stripe account cannot take charges. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`pack-not-sold` when the plan sells no pack of these credits for money. `top-up-out-of-range` when the pack would take the balance past its limit. `top-up-too-small` when the price is below Stripe's minimum. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stripe did not answer. `Retry-After` says when. A retry with the same `Idempotency-Key` makes no second page."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Start a payment for a pack of credits on Stripe's own page",
         "tags": [
           "Subscriptions"
         ]
