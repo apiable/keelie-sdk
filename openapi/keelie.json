@@ -1519,6 +1519,15 @@
             "title": "Amount",
             "type": "string"
           },
+          "auto_top_up": {
+            "default": false,
+            "description": "`true` on a `topup` that keelie charged by itself, from the automatic top-up. `false` on a pack the Consumer bought, and on every other entry.",
+            "examples": [
+              false
+            ],
+            "title": "Auto Top Up",
+            "type": "boolean"
+          },
           "balance_after": {
             "description": "The balance after this entry, in credits.",
             "examples": [
