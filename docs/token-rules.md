@@ -187,6 +187,10 @@ An agent, such as Claude, can act for a person. The person signs in, sees the ca
 the agent asks for, and agrees. The agent then gets a token for that person, and a refresh
 token. Each refresh token works once.
 
+The agent asks for the scopes it needs in its authorization request, for example
+`scope=openid sun:read`. It can ask for any scope of any of your plans. Its metadata document does
+not have to list them.
+
 - `azp` is the agent's client. One agent's client serves every person.
 - `sub` is the person, as an opaque id. It is the same for the same person each time. keelie
   stores no name and no email for the person.
