@@ -7869,7 +7869,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The sign-in is gone, and each person's link to it. A person who connects an agent now gets the issuer's own login form, and nobody holds a password there. A session that an agent already holds lives on until it ends."
+            "description": "The sign-in is gone, and each person's link to it. A person who connects an agent now gets no sign-in, until the Provider connects one again. A session that an agent already holds lives on until it ends."
           },
           "401": {
             "content": {
