@@ -4760,6 +4760,22 @@
         "additionalProperties": false,
         "description": "Where Stripe sends the Provider back from its onboarding.",
         "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the Provider's business is, as an ISO 3166-1 alpha-2 code. Required on the first call, which makes the account: Stripe makes none without it. Ignored after.",
+            "examples": [
+              "FI"
+            ],
+            "title": "Country"
+          },
           "refresh_url": {
             "description": "Where Stripe sends the Provider when the link has expired or was used. That page calls this operation again for a new link.",
             "examples": [
@@ -9796,7 +9812,7 @@
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "The Provider has no Stripe account yet, and the body names no `country`."
           },
           "500": {
             "content": {
