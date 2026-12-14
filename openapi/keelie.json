@@ -14088,7 +14088,7 @@
                 }
               }
             },
-            "description": "`nothing-to-pay` when the plan has no fee, this month's fee is paid, or its payment is being processed. `subscription-not-active` when the subscription is canceled or suspended. `payments-not-ready` when the Provider's Stripe account cannot take charges. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+            "description": "`nothing-to-pay` when the plan has no fee, this month's fee is paid, or its payment is being processed. `subscription-not-active` when the subscription is canceled or suspended. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
           },
           "422": {
             "content": {
@@ -14254,7 +14254,7 @@
                 }
               }
             },
-            "description": "`subscription-not-active` when the subscription is not active. `payments-not-ready` when the Provider's Stripe account cannot take charges. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+            "description": "`subscription-not-active` when the subscription is not active. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
           },
           "422": {
             "content": {
@@ -14418,7 +14418,7 @@
                 }
               }
             },
-            "description": "`nothing-to-pay` when the plan has no fee, or this month's fee is paid. `subscription-not-active` when the subscription is canceled or suspended. `payments-not-ready` when the Provider's Stripe account cannot take charges. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+            "description": "`nothing-to-pay` when the plan has no fee, or this month's fee is paid. `subscription-not-active` when the subscription is canceled or suspended. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
           },
           "422": {
             "content": {
@@ -14428,7 +14428,7 @@
                 }
               }
             },
-            "description": "`top-up-too-small`, the same code as a pack's, when a whole month's fee is below Stripe's minimum. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+            "description": "`top-up-too-small`, the same code as a pack's, when a whole month's fee is below Stripe's minimum. `tax-address-required` when the Provider charges tax and Stripe has no billing address of the Consumer: pay on Stripe's page once. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
           },
           "500": {
             "content": {
@@ -14828,7 +14828,7 @@
                 }
               }
             },
-            "description": "`subscription-not-active` when the subscription is not active. `payments-not-ready` when the Provider's Stripe account cannot take charges. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+            "description": "`subscription-not-active` when the subscription is not active. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
           },
           "422": {
             "content": {
@@ -14838,7 +14838,7 @@
                 }
               }
             },
-            "description": "`pack-not-sold` when the plan sells no pack of these credits for money. `top-up-out-of-range` when the pack would take the balance past its limit. `top-up-too-small` when the price is below Stripe's minimum. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+            "description": "`pack-not-sold` when the plan sells no pack of these credits for money. `top-up-out-of-range` when the pack would take the balance past its limit. `top-up-too-small` when the price is below Stripe's minimum. `tax-address-required` when the Provider charges tax and Stripe has no billing address of the Consumer: pay on Stripe's page once. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
           },
           "500": {
             "content": {
