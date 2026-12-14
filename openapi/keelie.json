@@ -5301,6 +5301,213 @@
         "title": "SubscriptionCheckoutRead",
         "type": "object"
       },
+      "SubscriptionCheckoutUpgrade": {
+        "additionalProperties": false,
+        "description": "The Consumer moves to a dearer plan now, pays the difference on Stripe Checkout, and agrees\nto the monthly charges of the new plan.",
+        "properties": {
+          "cancel_url": {
+            "description": "Your page that Stripe sends the Consumer to when they go back.",
+            "examples": [
+              "https://example.com/billing"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Cancel Url",
+            "type": "string"
+          },
+          "consent_ref": {
+            "description": "Your record that the Consumer agreed to the monthly fee: for example the version of your terms they accepted. Your terms say: the fee is charged on the 1st of each month, the first month is a share of the days left, a cancel takes effect at the end of the month with no refund, included credits expire at the end of the month unless the plan rolls them over, and credits bought in packs stay. keelie stores it with the time, because keelie makes the charge.",
+            "examples": [
+              "terms-2026-10"
+            ],
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Consent Ref",
+            "type": "string"
+          },
+          "plan_id": {
+            "description": "The plan version to move to now: published, of the same product, in the same currency, with a higher monthly fee.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+            ],
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "success_url": {
+            "description": "Your page that Stripe sends the Consumer to after they pay. Stripe puts the session's id in place of `{CHECKOUT_SESSION_ID}`. The subscription can be `active` a few seconds after the Consumer arrives.",
+            "examples": [
+              "https://example.com/billing?paid={CHECKOUT_SESSION_ID}"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Success Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consent_ref",
+          "success_url",
+          "cancel_url",
+          "plan_id"
+        ],
+        "title": "SubscriptionCheckoutUpgrade",
+        "type": "object"
+      },
+      "SubscriptionCheckoutUpgradeRead": {
+        "description": "An upgrade on Stripe's own page, or made already when free. Send the Consumer to `url`.\n\nThe payment is the Provider's, in the Provider's Stripe account. The card is saved for the\nrenewals. The subscription moves to the new plan, and the credits reach the balance, when\nStripe says the payment succeeded.",
+        "properties": {
+          "amount_minor": {
+            "description": "What the Consumer pays, in the minor units of `currency`, before any tax: the difference of the two plans' monthly fees, for the days left in the month, the day of the request included, rounded down.",
+            "examples": [
+              87096
+            ],
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "application_fee_minor": {
+            "description": "Apiable's part of `amount_minor`, in the same units. Stripe moves it to Apiable when the payment succeeds. Stripe's own fees are the Provider's.",
+            "examples": [
+              2613
+            ],
+            "title": "Application Fee Minor",
+            "type": "integer"
+          },
+          "checkout_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the Checkout Session in the Provider's Stripe account.",
+            "examples": [
+              "cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Checkout Session Id"
+          },
+          "credits": {
+            "description": "The credits the upgrade adds when it is paid: the difference of the two plans' monthly credits, for the days left in the month.",
+            "examples": [
+              13064
+            ],
+            "title": "Credits",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The plans' currency, as Stripe writes it.",
+            "examples": [
+              "eur"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When Stripe closes the page, in UTC.",
+            "examples": [
+              "2026-12-02T08:00:00Z"
+            ],
+            "title": "Expires At"
+          },
+          "free": {
+            "description": "`true` when the difference is less than Stripe charges: the subscription is on the new plan already, and there is no payment. No card is saved.",
+            "examples": [
+              false
+            ],
+            "title": "Free",
+            "type": "boolean"
+          },
+          "period": {
+            "description": "The month the upgrade is in, `YYYY-MM` in UTC.",
+            "examples": [
+              "2026-12"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "plan_id": {
+            "description": "The plan the subscription moves to.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+            ],
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "complete",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`open` until the Consumer pays, or the session expires. `null` when free.",
+            "examples": [
+              "open"
+            ],
+            "title": "Status"
+          },
+          "stripe_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Provider's Stripe account: `stripeAccount` for Stripe.js.",
+            "examples": [
+              "acct_1Q2w3E4r5T6y"
+            ],
+            "title": "Stripe Account"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stripe's page, where the Consumer pays. `null` when free, and when the session is `complete` or `expired`: a replay can find it so.",
+            "examples": [
+              "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "period",
+          "plan_id",
+          "amount_minor",
+          "application_fee_minor",
+          "currency",
+          "credits",
+          "free"
+        ],
+        "title": "SubscriptionCheckoutUpgradeRead",
+        "type": "object"
+      },
       "SubscriptionCreate": {
         "additionalProperties": false,
         "description": "What a Provider sends to subscribe a Consumer to a plan.\n\n`forbid`: a caller cannot send `status` or a balance and have it written. A new subscription\nis approved by itself. It is active, or `past_due` on a plan with a fee until the first month\nis paid. With `policy: manual` it waits as `pending` for the Provider's `:approve`.",
@@ -5837,6 +6044,164 @@
           }
         },
         "title": "SubscriptionUpdate",
+        "type": "object"
+      },
+      "SubscriptionUpgrade": {
+        "additionalProperties": false,
+        "description": "The Consumer moves to a dearer plan now, pays the difference on your page, and agrees to\nthe monthly charges of the new plan.",
+        "properties": {
+          "consent_ref": {
+            "description": "Your record that the Consumer agreed to the monthly fee: for example the version of your terms they accepted. Your terms say: the fee is charged on the 1st of each month, the first month is a share of the days left, a cancel takes effect at the end of the month with no refund, included credits expire at the end of the month unless the plan rolls them over, and credits bought in packs stay. keelie stores it with the time, because keelie makes the charge.",
+            "examples": [
+              "terms-2026-10"
+            ],
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Consent Ref",
+            "type": "string"
+          },
+          "plan_id": {
+            "description": "The plan version to move to now: published, of the same product, in the same currency, with a higher monthly fee.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+            ],
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consent_ref",
+          "plan_id"
+        ],
+        "title": "SubscriptionUpgrade",
+        "type": "object"
+      },
+      "SubscriptionUpgradeRead": {
+        "description": "An upgrade, ready for the Consumer to confirm with Stripe.js, or made already when free.\n\nThe payment is the Provider's, in the Provider's Stripe account. Set up Stripe.js with\n`publishable_key` and `stripe_account`, then confirm `client_secret`. The subscription moves\nto the new plan, and the credits reach the balance, when Stripe says the payment succeeded.\nThe card is saved for the renewals.",
+        "properties": {
+          "amount_minor": {
+            "description": "What the Consumer pays, in the minor units of `currency`, before any tax: the difference of the two plans' monthly fees, for the days left in the month, the day of the request included, rounded down.",
+            "examples": [
+              87096
+            ],
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "application_fee_minor": {
+            "description": "Apiable's part of `amount_minor`, in the same units. Stripe moves it to Apiable when the payment succeeds. Stripe's own fees are the Provider's.",
+            "examples": [
+              2613
+            ],
+            "title": "Application Fee Minor",
+            "type": "integer"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What Stripe.js confirms the payment with. Give it to the Consumer's page only, and never log it.",
+            "examples": [
+              "pi_3Q2w3E4r5T6y7U8i_secret_shown-to-the-page"
+            ],
+            "title": "Client Secret"
+          },
+          "credits": {
+            "description": "The credits the upgrade adds when it is paid: the difference of the two plans' monthly credits, for the days left in the month.",
+            "examples": [
+              13064
+            ],
+            "title": "Credits",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The plans' currency, as Stripe writes it.",
+            "examples": [
+              "eur"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "free": {
+            "description": "`true` when the difference is less than Stripe charges: the subscription is on the new plan already, and there is no payment. No card is saved.",
+            "examples": [
+              false
+            ],
+            "title": "Free",
+            "type": "boolean"
+          },
+          "payment_intent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the PaymentIntent in the Provider's Stripe account.",
+            "examples": [
+              "pi_3Q2w3E4r5T6y7U8i"
+            ],
+            "title": "Payment Intent Id"
+          },
+          "period": {
+            "description": "The month the upgrade is in, `YYYY-MM` in UTC.",
+            "examples": [
+              "2026-12"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "plan_id": {
+            "description": "The plan the subscription moves to.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+            ],
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "publishable_key": {
+            "description": "Apiable's publishable key: the first argument of `Stripe()` in Stripe.js.",
+            "examples": [
+              "pk_test_a-publishable-key"
+            ],
+            "title": "Publishable Key",
+            "type": "string"
+          },
+          "stripe_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Provider's Stripe account: `stripeAccount` for Stripe.js.",
+            "examples": [
+              "acct_1Q2w3E4r5T6y"
+            ],
+            "title": "Stripe Account"
+          }
+        },
+        "required": [
+          "period",
+          "plan_id",
+          "amount_minor",
+          "application_fee_minor",
+          "currency",
+          "credits",
+          "free",
+          "publishable_key"
+        ],
+        "title": "SubscriptionUpgradeRead",
         "type": "object"
       },
       "TopUpCreate": {
@@ -14300,6 +14665,173 @@
         ]
       }
     },
+    "/subscriptions/{subscriptionId}:check-out-upgrade": {
+      "post": {
+        "operationId": "checkOutUpgradeSubscription",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "upgrade": {
+                  "summary": "A Consumer moves to a larger plan now, on Stripe's page",
+                  "value": {
+                    "cancel_url": "https://example.com/billing",
+                    "consent_ref": "terms-2026-12",
+                    "plan_id": "01a01e21-6f52-71ff-b46c-fd1b3af0d999",
+                    "success_url": "https://example.com/billing?upgraded={CHECKOUT_SESSION_ID}"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionCheckoutUpgrade"
+              }
+            }
+          },
+          "description": "The plan to move to, the Consumer's consent to its monthly fee, and your pages for after Stripe's.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionCheckoutUpgradeRead"
+                }
+              }
+            },
+            "description": "A Stripe Checkout page in the Provider's Stripe account, or an upgrade made already when free. Send the Consumer to `url`. The subscription moves to the new plan when Stripe says the payment succeeded."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription or no plan has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active, or this month's fee is not paid yet. `entity-conflict` when the Consumer already has a subscription to the new plan. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product or currency, or its monthly fee is not higher: use `:change-plan`. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stripe did not answer. `Retry-After` says when. A retry with the same `Idempotency-Key` makes no second payment."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Start the payment of a move to a dearer plan now, on Stripe's own page",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
     "/subscriptions/{subscriptionId}:pay": {
       "post": {
         "operationId": "paySubscription",
@@ -14869,6 +15401,171 @@
           }
         ],
         "summary": "Start a payment for a pack of credits",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:upgrade": {
+      "post": {
+        "operationId": "upgradeSubscription",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "upgrade": {
+                  "summary": "A Consumer moves to a larger plan now",
+                  "value": {
+                    "consent_ref": "terms-2026-12",
+                    "plan_id": "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionUpgrade"
+              }
+            }
+          },
+          "description": "The plan to move to, and the Consumer's consent to its monthly fee.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionUpgradeRead"
+                }
+              }
+            },
+            "description": "A payment in the Provider's Stripe account, for the Consumer to confirm with Stripe.js, or an upgrade made already when free. The subscription moves to the new plan when Stripe says the payment succeeded."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription or no plan has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active, or this month's fee is not paid yet. `entity-conflict` when the Consumer already has a subscription to the new plan. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product or currency, or its monthly fee is not higher: use `:change-plan`. `tax-address-required` when the Provider charges tax and Stripe has no billing address of the Consumer: upgrade on Stripe's page. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stripe did not answer. `Retry-After` says when. A retry with the same `Idempotency-Key` makes no second payment."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Start the payment of a move to a dearer plan now",
         "tags": [
           "Subscriptions"
         ]
