@@ -569,6 +569,104 @@
         "title": "CatalogRead",
         "type": "object"
       },
+      "CheckoutCardCreate": {
+        "additionalProperties": false,
+        "description": "Where Stripe sends the Consumer after they save the card, or go back.",
+        "properties": {
+          "cancel_url": {
+            "description": "Your page that Stripe sends the Consumer to when they go back.",
+            "examples": [
+              "https://example.com/billing"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Cancel Url",
+            "type": "string"
+          },
+          "success_url": {
+            "description": "Your page that Stripe sends the Consumer to after they save the card. Stripe puts the session's id in place of `{CHECKOUT_SESSION_ID}`. `auto_reload_card_saved` can become `true` a few seconds after the Consumer arrives.",
+            "examples": [
+              "https://example.com/billing?card={CHECKOUT_SESSION_ID}"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Success Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "success_url",
+          "cancel_url"
+        ],
+        "title": "CheckoutCardCreate",
+        "type": "object"
+      },
+      "CheckoutCardRead": {
+        "description": "A page on Stripe where the Consumer saves a card, and pays nothing. Send them to `url`.\n\nThe card goes on the Consumer's Customer in the Provider's Stripe account. It is the\nsubscription's one card: it pays the monthly fee and the automatic top-ups, each with its\nown consent. keelie records it when Stripe says the card is saved, not when this answers.",
+        "properties": {
+          "checkout_session_id": {
+            "description": "The id of the Checkout Session in the Provider's Stripe account.",
+            "examples": [
+              "cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Checkout Session Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When Stripe closes the page, in UTC.",
+            "examples": [
+              "2026-12-02T08:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`open` until the Consumer saves the card, or the session expires.",
+            "enum": [
+              "open",
+              "complete",
+              "expired"
+            ],
+            "examples": [
+              "open"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stripe_account": {
+            "description": "The Provider's Stripe account.",
+            "examples": [
+              "acct_1Q2w3E4r5T6y"
+            ],
+            "title": "Stripe Account",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stripe's page, where the Consumer saves the card. `null` when the session is `complete` or `expired`: a replay can find it so. Start again with a new `Idempotency-Key`.",
+            "examples": [
+              "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "checkout_session_id",
+          "status",
+          "expires_at",
+          "stripe_account"
+        ],
+        "title": "CheckoutCardRead",
+        "type": "object"
+      },
       "CheckoutTopUpCreate": {
         "additionalProperties": false,
         "description": "The pack the Consumer buys on Stripe Checkout, and where Stripe sends them after.",
@@ -14328,6 +14426,171 @@
           }
         ],
         "summary": "Move a subscription to another plan at the start of next month",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:check-out-card": {
+      "post": {
+        "operationId": "checkOutCardSubscription",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "card": {
+                  "summary": "A Consumer on a free plan saves a card for automatic top-ups",
+                  "value": {
+                    "cancel_url": "https://example.com/billing",
+                    "success_url": "https://example.com/billing?card={CHECKOUT_SESSION_ID}"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutCardCreate"
+              }
+            }
+          },
+          "description": "Your pages for after Stripe's.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutCardRead"
+                }
+              }
+            },
+            "description": "A Stripe Checkout page in `setup` mode in the Provider's Stripe account. Send the Consumer to `url`. They pay nothing. `auto_reload_card_saved` is `true` when Stripe says the card is saved."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active. `payments-not-ready` when the Provider's Stripe account cannot take charges. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stripe did not answer. `Retry-After` says when. A retry with the same `Idempotency-Key` makes no second page."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Start saving a card on Stripe's own page, with no payment",
         "tags": [
           "Subscriptions"
         ]
