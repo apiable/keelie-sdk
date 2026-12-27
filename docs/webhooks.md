@@ -52,10 +52,11 @@ The `data` of each event:
 - `usage.threshold`: `subscription_id`, `spent`, `limit`, `limit_applied` (`spend_cap` or
   `cost_ceiling`) and `percent`.
 - `subscription.created` and `subscription.updated`: `id`, `subject_id`, `plan_id`, `status`,
-  `spend_cap` (`null` when there is none), `spend_alert_percent`, `auto_reload` (`threshold` and
-  `pack`, or `null` when it is off) and `auto_reload_state`. When `auto_reload_state` is `failed`
-  or `action_required`, the bank refused a charge, and keelie charges nothing more. Ask the
-  Consumer to top up and save a card, or send their new consent in `auto_reload`.
+  `spend_cap` (`null` when there is none), `spend_alert_percent`, `auto_reload` (`threshold`,
+  `pack` and `monthly_limit`, or `null` when it is off) and `auto_reload_state`. When
+  `auto_reload_state` is `failed` or `action_required`, the bank refused a charge, and keelie
+  charges nothing more. Ask the Consumer to top up and save a card, or send their new consent in
+  `auto_reload`.
 - `credential.revoked`: `id`, `client_id`, `subscription_id` and `revoked_at`.
 
 ## Check the signature

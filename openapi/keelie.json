@@ -161,8 +161,17 @@
       },
       "AutoReloadSettings": {
         "additionalProperties": false,
-        "description": "The level and the pack of an automatic top-up.",
+        "description": "The level, the pack and the monthly limit of an automatic top-up.",
         "properties": {
+          "monthly_limit": {
+            "description": "The most credits keelie buys by itself in a UTC calendar month. At it, the automatic top-up stops until the next month. Packs the Consumer buys themselves never count. It bounds only the automatic top-up: `spend_cap` is what stops tokens.",
+            "examples": [
+              300
+            ],
+            "minimum": 1.0,
+            "title": "Monthly Limit",
+            "type": "integer"
+          },
           "pack": {
             "description": "The credits of the pack keelie buys. It names one of the `credit_packs` of the subscription's plan.",
             "examples": [
@@ -184,7 +193,8 @@
         },
         "required": [
           "threshold",
-          "pack"
+          "pack",
+          "monthly_limit"
         ],
         "title": "AutoReloadSettings",
         "type": "object"
@@ -213,6 +223,22 @@
             "minLength": 1,
             "title": "Consent Ref",
             "type": "string"
+          },
+          "monthly_limit": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most credits keelie buys by itself in a UTC calendar month. At it, the automatic top-up stops until the next month. Packs the Consumer buys themselves never count. It bounds only the automatic top-up: `spend_cap` is what stops tokens. It needs room for one `pack`. Left out, keelie takes the spend limit that applies now (`spend_cap` or the plan's `cost_ceiling`), and refuses when there is none. Send it.",
+            "examples": [
+              300
+            ],
+            "title": "Monthly Limit"
           },
           "pack": {
             "description": "The credits of the pack keelie buys. It names one of the `credit_packs` of the subscription's plan.",
@@ -5834,9 +5860,10 @@
                 "type": "null"
               }
             ],
-            "description": "The automatic top-up: one `pack` when the balance falls below `threshold`. `null` when it is off.",
+            "description": "The automatic top-up: one `pack` when the balance falls below `threshold`, and at most `monthly_limit` credits a month. `null` when it is off.",
             "examples": [
               {
+                "monthly_limit": 300,
                 "pack": 100,
                 "threshold": 1000
               }
@@ -5864,7 +5891,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the automatic top-up buys nothing this month, though it is on. `spend_limit`: the Consumer used their whole spend limit, and their tokens stop too. `auto_top_up_limit`: the automatic top-ups of this month and one more `pack` would pass the spend limit. `no_limit`: no spend limit applies, and keelie never charges a card with no limit. Packs the Consumer buys themselves never count. It resets at the start of each month, or when the limit is raised. `null` when the automatic top-up is off or can buy.",
+            "description": "Why the automatic top-up buys nothing this month, though it is on. `spend_limit`: the Consumer used their whole spend limit, and their tokens stop too. `auto_top_up_limit`: the automatic top-ups of this month and one more `pack` would pass `auto_reload.monthly_limit`. `no_limit` is no longer sent. Packs the Consumer buys themselves never count. It resets at the start of each month, or when the limit is raised. `null` when the automatic top-up is off or can buy.",
             "examples": [
               null
             ],
@@ -6101,10 +6128,11 @@
                 "type": "null"
               }
             ],
-            "description": "Fill the balance by itself: when it falls below `threshold`, keelie charges the Consumer's saved card for one `pack`. It needs a saved card (`auto_reload_card_saved`), and a spend limit (`spend_cap` or the plan's `cost_ceiling`), with room for `threshold` plus `pack`. keelie buys at most the spend limit in credits by itself each month, and stops when the Consumer's burn this month reaches the limit. Packs the Consumer buys themselves never count. `auto_reload_paused` says why it stops. Each change records `consent_ref` and the time again, and sets `auto_reload_state` back to `ok` after a failed charge. `null` turns it off.",
+            "description": "Fill the balance by itself: when it falls below `threshold`, keelie charges the Consumer's saved card for one `pack`. It needs a saved card (`auto_reload_card_saved`) and a `monthly_limit` with room for one `pack`. keelie buys at most `monthly_limit` credits by itself each month. It also buys nothing once the Consumer's burn this month reaches the spend limit, because their tokens stop there. Packs the Consumer buys themselves never count. `auto_reload_paused` says why it stops. Each change records `consent_ref` and the time again, and sets `auto_reload_state` back to `ok` after a failed charge. `null` turns it off.",
             "examples": [
               {
                 "consent_ref": "terms-2026-10",
+                "monthly_limit": 300,
                 "pack": 100,
                 "threshold": 1000
               }
@@ -6134,7 +6162,7 @@
                 "type": "null"
               }
             ],
-            "description": "The Consumer's own limit, which the Provider sets for them: the most credits they may burn in a UTC calendar month. At it, their next token is refused. `\"0\"` refuses every token. The plan's `cost_ceiling` applies when it is lower. `null` removes the cap. It stops spending and bills nothing.",
+            "description": "The Consumer's own limit, which the Provider sets for them: the most credits they may burn in a UTC calendar month. At it, their next token is refused. `\"0\"` refuses every token. The plan's `cost_ceiling` applies when it is lower. `null` removes the cap. It stops spending and bills nothing. It does not bound the automatic top-up: `auto_reload.monthly_limit` does.",
             "examples": [
               "500"
             ],
