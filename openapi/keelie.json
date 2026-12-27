@@ -5450,7 +5450,7 @@
             "type": "string"
           },
           "plan_id": {
-            "description": "The plan version to move to now: published, of the same product, in the same currency, with a higher monthly fee.",
+            "description": "The plan version to move to now: published, of the same product, in the same currency, with a higher monthly fee. A plan with the same fee that grants no credits each period moves at once too, for free.",
             "examples": [
               "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
             ],
@@ -5545,7 +5545,7 @@
             "title": "Expires At"
           },
           "free": {
-            "description": "`true` when the difference is less than Stripe charges: the subscription is on the new plan already, and there is no payment. No card is saved.",
+            "description": "`true` when there is nothing to pay, or the difference is less than Stripe charges: the subscription is on the new plan already, and there is no payment. No card is saved.",
             "examples": [
               false
             ],
@@ -6187,7 +6187,7 @@
             "type": "string"
           },
           "plan_id": {
-            "description": "The plan version to move to now: published, of the same product, in the same currency, with a higher monthly fee.",
+            "description": "The plan version to move to now: published, of the same product, in the same currency, with a higher monthly fee. A plan with the same fee that grants no credits each period moves at once too, for free.",
             "examples": [
               "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
             ],
@@ -6254,7 +6254,7 @@
             "type": "string"
           },
           "free": {
-            "description": "`true` when the difference is less than Stripe charges: the subscription is on the new plan already, and there is no payment. No card is saved.",
+            "description": "`true` when there is nothing to pay, or the difference is less than Stripe charges: the subscription is on the new plan already, and there is no payment. No card is saved.",
             "examples": [
               false
             ],
@@ -15087,7 +15087,7 @@
                 }
               }
             },
-            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product or currency, or its monthly fee is not higher: use `:change-plan`. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product or currency, or its monthly fee is not higher: use `:change-plan`. The same fee is allowed when the new plan grants no credits each period. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
           },
           "500": {
             "content": {
@@ -15826,7 +15826,7 @@
                 }
               }
             },
-            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product or currency, or its monthly fee is not higher: use `:change-plan`. `tax-address-required` when the Provider charges tax and Stripe has no billing address of the Consumer: upgrade on Stripe's page. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product or currency, or its monthly fee is not higher: use `:change-plan`. The same fee is allowed when the new plan grants no credits each period. `tax-address-required` when the Provider charges tax and Stripe has no billing address of the Consumer: upgrade on Stripe's page. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
           },
           "500": {
             "content": {
