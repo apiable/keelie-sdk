@@ -17,8 +17,9 @@ internal sealed class McpGuard
     private const int ParseError = -32700;
     private const int InvalidRequest = -32600;
     private const int InvalidParams = -32602;
-    // An application code: MCP keeps -32000 to -32099 for itself.
+    // Application codes: MCP keeps -32000 to -32099 for itself.
     private const int InsufficientScopeCode = -31001;
+    private const int PaymentRequiredCode = -31002;
     private const string Category = "Keelie.AspNetCore.McpGuard";
 
     private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = StrictJson.MaxDepth };
@@ -48,9 +49,9 @@ internal sealed class McpGuard
     }
 
     internal Task InvokeAsync(HttpContext context, RequestDelegate next) =>
-        _guard.InvokeAsync(context, next, (claims, ctx) => HandleAsync(claims, ctx, next));
+        _guard.InvokeAsync(context, next, (claims, stopped, ctx) => HandleAsync(claims, stopped, ctx, next));
 
-    private async Task HandleAsync(Claims claims, HttpContext context, RequestDelegate next)
+    private async Task HandleAsync(Claims claims, StopReason? stopped, HttpContext context, RequestDelegate next)
     {
         var method = context.Request.Method;
         if (method is "GET" or "HEAD" or "DELETE")
@@ -140,6 +141,17 @@ internal sealed class McpGuard
                         new("WWW-Authenticate", _scopeRefusal)).ConfigureAwait(false);
                     return;
                 }
+                if (stopped is { } reason)
+                {
+                    await ErrorAsync(
+                        context,
+                        StatusCodes.Status402PaymentRequired,
+                        id,
+                        PaymentRequiredCode,
+                        Guard.Detail(reason),
+                        data: writer => _guard.WriteStop(writer, reason)).ConfigureAwait(false);
+                    return;
+                }
                 tool = name;
             }
         }
@@ -227,7 +239,8 @@ internal sealed class McpGuard
         JsonElement? id,
         int code,
         string message,
-        KeyValuePair<string, string>? header = null)
+        KeyValuePair<string, string>? header = null,
+        Action<Utf8JsonWriter>? data = null)
     {
         Log.Info(Category, "apiable.mcp_refused status={Status} code={Code}", status, code);
         using var stream = new MemoryStream();
@@ -252,6 +265,12 @@ internal sealed class McpGuard
             writer.WriteStartObject("error");
             writer.WriteNumber("code", code);
             writer.WriteString("message", message);
+            if (data is not null)
+            {
+                writer.WriteStartObject("data");
+                data(writer);
+                writer.WriteEndObject();
+            }
             writer.WriteEndObject();
             writer.WriteEndObject();
         }
