@@ -158,6 +158,21 @@ events from a queue or a worker of your own.
 Give `shutdownTimeoutSeconds:` to change the 2 seconds. Give `sendAtShutdown: false` to turn the
 send at shutdown off, and call `$reporter->close()` yourself.
 
+**Let PHP-FPM finish its workers when it stops.** By default it does not wait for them, and the
+reports of the last requests are lost at each stop and reload. It takes two settings:
+
+1. Give the workers time, in the `[global]` section of `php-fpm.conf`. This is a limit, not a
+   delay: PHP-FPM stops as soon as its workers are done.
+
+   ```ini
+   [global]
+   process_control_timeout = 10s
+   ```
+
+2. Stop PHP-FPM with `SIGQUIT`. `SIGTERM` ends the workers at once, whatever the timeout. Docker's
+   official `php:fpm` images already use `SIGQUIT`. systemd sends `SIGTERM` unless the unit has
+   `KillSignal=SIGQUIT`.
+
 ### Usage in a worker
 
 RoadRunner, Swoole, FrankenPHP in worker mode and Laravel Octane serve many requests in one
@@ -259,7 +274,7 @@ new TokenVerifier(
 
 | Argument | Value |
 |---|---|
-| `$issuer` | `issuer` from the signup answer: your own realm. |
+| `$issuer` | `issuer` from the signup answer: your own realm. It must be `https`, with no user in the URL. Plain `http` is taken only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`), for local development. Another value throws `InvalidArgumentException`. |
 | `$audience` | Your API's address, the `resource` you registered. Every token carries it in `aud`. |
 | `$orgId` | `id` from the signup answer. A value that is not a UUID throws `InvalidArgumentException`. |
 | `$keys` | The key set. Give one with a PSR-16 cache under PHP-FPM (see [`SigningKeys`](#keeliesigningkeys)). |
@@ -319,7 +334,8 @@ new SigningKeys(
 
 The issuer's key set, as in Python. The first token fetches it: the issuer's discovery document
 names its `jwks_uri`. A `kid` the SDK does not know fetches the set once more, at most once a
-minute. A redirect is not followed: the fetch fails, as a network error does.
+minute. A redirect is not followed: the fetch fails, as a network error does. `$issuer` and the
+`jwks_uri` must be `https`. Plain `http` is taken only for a loopback host.
 
 **Give a `$cache` under PHP-FPM.** Each request starts with empty memory. Without a cache, each
 request fetches the discovery document and the key set again. With a PSR-16 cache, the processes
@@ -461,7 +477,8 @@ new ProtectedResourceMetadata(string $resource, string $authorizationServer, ?ar
 ```
 
 `$resource` is your API's address, exactly as registered: `https`, a lowercase host, no query,
-fragment or final slash. `$authorizationServer` is your issuer. Each guard serves the document at
+fragment or final slash. `$authorizationServer` is your issuer: `https`, or plain `http` on a
+loopback host for local development. Each guard serves the document at
 `$metadata->path`, such as `/.well-known/oauth-protected-resource/v1`.
 
 `$metadata->challenge(?string $error = null)` gives the `WWW-Authenticate` value, for a refusal you
@@ -604,6 +621,9 @@ Sends each request to keelie with a token of your SDK credential. It mints the t
 client credentials grant, keeps it until shortly before it expires, and mints again on a `401`.
 It follows no redirect, from the token endpoint or from keelie: a `307` or `308` would send the
 secret or the token on to another address. A redirect fails the request.
+
+`$keelieUrl` and `$tokenUrl` must be `https`, because the secret and the token go there. Plain
+`http` is taken only for a loopback host. Another value throws `InvalidArgumentException`.
 
 Give a `$cache` under PHP-FPM, so that the processes share one token. The cache then holds the
 token, which may report usage and read your products until it expires. It never holds the secret.

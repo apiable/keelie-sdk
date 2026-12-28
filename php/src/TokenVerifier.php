@@ -9,6 +9,7 @@ use Keelie\Internal\Json;
 use Keelie\Internal\JsonError;
 use Keelie\Internal\JsonObject;
 use Keelie\Internal\PyText;
+use Keelie\Internal\SecureUrl;
 use Keelie\Internal\Uuid;
 
 /**
@@ -59,6 +60,8 @@ final class TokenVerifier
      * @param string $orgId your org id. A value that is not a UUID throws InvalidArgumentException.
      * @param SigningKeys|null $keys the key set. One made from `$issuer` unless you give another.
      * @param (\Closure(): float)|null $clock seconds since the epoch
+     *
+     * @throws \InvalidArgumentException for an issuer that is not https, or an org id that is not a UUID
      */
     public function __construct(
         private readonly string $issuer,
@@ -68,6 +71,7 @@ final class TokenVerifier
         private readonly int $leewaySeconds = self::LEEWAY_SECONDS,
         ?\Closure $clock = null,
     ) {
+        SecureUrl::check('issuer', $issuer);
         $this->orgId = Uuid::parse($orgId)
             ?? throw new \InvalidArgumentException('orgId is not a UUID: ' . json_encode($orgId));
         $this->keys = $keys ?? new SigningKeys($issuer);

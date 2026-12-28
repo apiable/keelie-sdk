@@ -142,6 +142,7 @@ final class FakeIssuer implements Transport
     public array $requests = [];
     public bool $down = false;
     public ?string $documentIssuer = null;
+    public ?string $jwksUri = null;
 
     /**
      * @param list<KeyPair> $pairs
@@ -160,7 +161,7 @@ final class FakeIssuer implements Transport
         if ($url === "{$this->issuer}/.well-known/openid-configuration") {
             return new Response(200, [], (string) json_encode([
                 'issuer' => $this->documentIssuer ?? $this->issuer,
-                'jwks_uri' => "{$this->issuer}/protocol/openid-connect/certs",
+                'jwks_uri' => $this->jwksUri ?? "{$this->issuer}/protocol/openid-connect/certs",
             ], JSON_UNESCAPED_SLASHES));
         }
         if ($url === "{$this->issuer}/protocol/openid-connect/certs") {

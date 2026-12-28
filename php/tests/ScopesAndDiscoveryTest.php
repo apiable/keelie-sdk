@@ -130,6 +130,30 @@ final class ScopesAndDiscoveryTest extends TestCase
         new ProtectedResourceMetadata($resource, Support::ISSUER);
     }
 
+    public function testALoopbackHttpIssuerIsTakenForLocalDevelopment(): void
+    {
+        foreach (['http://localhost:8080/realms/a', 'http://127.0.0.1/realms/a', 'http://[::1]:8080/realms/a'] as $issuer) {
+            $metadata = new ProtectedResourceMetadata(Support::RESOURCE, $issuer);
+            self::assertSame([$issuer], json_decode($metadata->document, true)['authorization_servers']);
+        }
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function insecurePairs(): iterable
+    {
+        yield 'an http issuer' => [Support::RESOURCE, 'http://issuer.example.com/realms/a'];
+        yield 'an issuer that starts like loopback' => [Support::RESOURCE, 'http://localhost.example.com/realms/a'];
+        yield 'an issuer with loopback as the user' => [Support::RESOURCE, 'http://localhost@issuer.example.com/a'];
+        yield 'a loopback http resource' => ['http://localhost:8080/v1', Support::ISSUER];
+    }
+
+    #[DataProvider('insecurePairs')]
+    public function testAnotherHttpAddressIsRefused(string $resource, string $issuer): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new ProtectedResourceMetadata($resource, $issuer);
+    }
+
     public function testAnErrorCodeOutsideRfc6750IsRefused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

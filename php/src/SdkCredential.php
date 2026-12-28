@@ -10,6 +10,7 @@ use Keelie\Http\Transport;
 use Keelie\Http\TransportError;
 use Keelie\Internal\Json;
 use Keelie\Internal\JsonObject;
+use Keelie\Internal\SecureUrl;
 use Psr\SimpleCache\CacheInterface;
 
 /**
@@ -23,6 +24,9 @@ use Psr\SimpleCache\CacheInterface;
  *
  * The SDK holds no secret of its own. Read the client id and the secret from the
  * environment, never from source code. Never give it your admin credential.
+ *
+ * Both addresses must be https, because the secret and the token go there. Plain
+ * http is taken only for a loopback host, for local development.
  *
  * No request that carries the secret or the token follows a redirect. A `307` or
  * `308` would send the same body, and so the secret, to wherever it points. A
@@ -62,6 +66,8 @@ final class SdkCredential implements KeelieClient
      * @param string $clientSecret `sdk_credential.client_secret` from the signup answer
      * @param float $timeoutSeconds how long a call to keelie, or to the token endpoint, waits
      * @param (\Closure(): float)|null $clock seconds since the epoch
+     *
+     * @throws \InvalidArgumentException for an address that is not https
      */
     public function __construct(
         string $keelieUrl,
@@ -73,7 +79,8 @@ final class SdkCredential implements KeelieClient
         private readonly ?CacheInterface $cache = null,
         ?\Closure $clock = null,
     ) {
-        $this->base = rtrim($keelieUrl, '/');
+        $this->base = rtrim(SecureUrl::check('keelieUrl', $keelieUrl), '/');
+        SecureUrl::check('tokenUrl', $tokenUrl);
         $this->http = $http ?? new CurlTransport($timeoutSeconds);
         $this->clock = $clock ?? static fn (): float => microtime(true);
         self::$vault ??= new \WeakMap();

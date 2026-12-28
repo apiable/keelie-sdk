@@ -12,6 +12,7 @@ use Keelie\Http\TransportError;
 use Keelie\Log;
 use Keelie\ProtectedResourceMetadata;
 use Keelie\SdkCredential;
+use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\TestCase;
 
 /** The token endpoint and keelie, behind one fake transport. */
@@ -87,6 +88,39 @@ final class CredentialAndCatalogTest extends TestCase
         $clock->now += 271;
         $credential->request('GET', '/ai-catalog');
         self::assertSame(2, $server->minted);
+    }
+
+    #[DataProviderExternal(TokensTest::class, 'insecureUrls')]
+    public function testTheTokenGoesToAnHttpsKeelieOnly(string $url): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new SdkCredential($url, 'https://issuer.keelie.io/token', 'sdk-client', 's3cret');
+    }
+
+    #[DataProviderExternal(TokensTest::class, 'insecureUrls')]
+    public function testTheSecretGoesToAnHttpsTokenEndpointOnly(string $url): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new SdkCredential('https://keelie.example.com', $url, 'sdk-client', 's3cret');
+    }
+
+    #[DataProviderExternal(TokensTest::class, 'secureUrls')]
+    public function testHttpsAndLoopbackHttpAddressesAreTaken(string $url): void
+    {
+        $credential = new SdkCredential($url, $url, 'sdk-client', 's3cret');
+
+        self::assertSame($url, $credential->__debugInfo()['tokenUrl']);
+    }
+
+    public function testARefusedAddressIsNotInTheMessage(): void
+    {
+        try {
+            new SdkCredential('https://me:passw0rd@keelie.example.com', 'https://issuer.keelie.io/token', 'sdk-client', 's3cret');
+            self::fail('an address with a user was taken');
+        } catch (\InvalidArgumentException $error) {
+            self::assertStringContainsString('keelieUrl', $error->getMessage());
+            self::assertStringNotContainsString('passw0rd', $error->getMessage());
+        }
     }
 
     public function testA401MintsAgainOnce(): void
