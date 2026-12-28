@@ -40,7 +40,7 @@ public sealed class StructureTests
     public void Both_adapters_go_through_the_one_guard()
     {
         var adapter = Path.Combine(Source(), "Keelie.AspNetCore");
-        Assert.Contains("new Guard(verifier, metadata)", File.ReadAllText(Path.Combine(adapter, "KeelieApplicationBuilderExtensions.cs")), StringComparison.Ordinal);
+        Assert.Contains("new Guard(verifier, metadata, reporter, billingUrl)", File.ReadAllText(Path.Combine(adapter, "KeelieApplicationBuilderExtensions.cs")), StringComparison.Ordinal);
         Assert.Contains("_guard.InvokeAsync", File.ReadAllText(Path.Combine(adapter, "McpGuard.cs")), StringComparison.Ordinal);
     }
 }

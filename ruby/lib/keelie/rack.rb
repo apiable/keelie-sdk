@@ -17,6 +17,11 @@ module Keelie
   #   each tool call, and reports each tool call.
   # - {AiCatalog}, which serves your AI Catalog with no token.
   #
+  # A guard that has the process's {UsageReporter} also refuses a caller with nothing left
+  # to spend, before your app runs: 402, with the reason. Never 401, which makes a client
+  # fetch a new token and try again. A revoked credential gets the 401 of a token that does
+  # not verify.
+  #
   # Each guard also serves the RFC 9728 metadata at +metadata.path+, with no token,
   # and refuses a request with no token with 401 and
   # +WWW-Authenticate: Bearer resource_metadata="..."+, so an agent can find your
@@ -32,6 +37,12 @@ module Keelie
   module Rack
     # Where the guards put the claims of a verified token.
     CLAIMS_KEY = "keelie.claims"
+    # What a refused caller reads. It names no number: the Consumer sees those at the Provider.
+    STOP_DETAILS = {
+      credits: "There are no credits left. Buy credits, then try again.",
+      spend_limit: "The usage limit of this month is reached. Raise the limit, or wait for the next month.",
+      subscription_inactive: "The subscription is not active."
+    }.freeze
 
     # The part every adapter shares. An adapter adds only what it does with the claims.
     #
@@ -53,7 +64,10 @@ module Keelie
     # guard more than your router serves, never less. A path longer than
     # {MAX_FORMS_PATH_BYTES} that has more than one form is guarded wherever it points.
     class Guard
-      def initialize(app, verifier:, metadata:)
+      # +reporter+ is the process's one {UsageReporter}. Without it, the guard refuses nobody
+      # for their credits. +billing_url+ is your page where a Consumer buys credits. The
+      # refusal names it.
+      def initialize(app, verifier:, metadata:, reporter: nil, billing_url: nil)
         if verifier.audience != metadata.resource
           raise ArgumentError, "the verifier's audience #{verifier.audience.inspect} is not the resource " \
                                "#{metadata.resource.inspect}: give both the same value"
@@ -66,6 +80,8 @@ module Keelie
         @app = app
         @verifier = verifier
         @metadata = metadata
+        @reporter = reporter
+        @billing_url = billing_url
         @challenge = metadata.challenge
         @refusal = metadata.challenge("invalid_token")
       end
@@ -89,20 +105,36 @@ module Keelie
         rescue TokenRejected
           return Rack.respond(401, { "www-authenticate" => @refusal })
         end
+        stopped = @reporter&.stopped(claims)
+        Log.info("apiable.caller_stopped reason=#{stopped} client_id=#{claims.azp}") if stopped
+        return Rack.respond(401, { "www-authenticate" => @refusal }) if stopped == :credential_revoked
+
         env[CLAIMS_KEY] = claims
-        handle(claims, env)
+        handle(claims, stopped, env)
       end
 
       private
 
-      # Serve a request whose token verified.
-      def handle(_claims, env) = @app.call(env)
+      # Serve a request whose token verified. +stopped+ says why its caller may not spend.
+      def handle(_claims, stopped, env)
+        return @app.call(env) unless stopped
+
+        body = { "title" => "Payment required", "status" => 402, "detail" => STOP_DETAILS[stopped] }.merge(told(stopped))
+        Rack.respond(402, { "content-type" => "application/problem+json", "cache-control" => "no-store" },
+                     JSON.generate(body), head: env["REQUEST_METHOD"] == "HEAD")
+      end
+
+      # What the refusal of a stopped caller tells it, beside the detail.
+      def told(stopped) = { "reason" => stopped.to_s, "billing_url" => @billing_url }.compact
     end
 
     # The REST adapter: checks the token, and gives the claims to your routes in
     # +env["keelie.claims"]+.
     #
-    #   use Keelie::Rack::TokenGuard, verifier: verifier, metadata: metadata
+    #   use Keelie::Rack::TokenGuard, verifier: verifier, metadata: metadata, reporter: reporter
+    #
+    # With +reporter+, a caller that has nothing left to spend gets 402, on every route:
+    # middleware cannot see which of them are free.
     #
     # It does not check the scope. Middleware runs before the router, so it cannot see
     # the route template. Check the scope in each route, with
@@ -140,6 +172,8 @@ module Keelie
     #   2025-06-18, so a 2025-03-26 client that batches is cut.
     # - 400, -32602: a +tools/call+ whose +params.name+ is not a string.
     # - 413, -32600: the body is larger than +max_body_bytes+.
+    # - 402, -31002: a +tools/call+ of a caller that has nothing left to spend. +data+ holds
+    #   the +reason+, and your +billing_url+ when you gave one. Other methods pass.
     # - 403, -31001, with +WWW-Authenticate: Bearer error="insufficient_scope"+: the
     #   token does not carry the tool's scope. The answer does not name the scope, on
     #   purpose: an unmapped tool and an unscoped tool look the same, so the answer does
@@ -158,22 +192,23 @@ module Keelie
       PARSE_ERROR = -32_700
       INVALID_REQUEST = -32_600
       INVALID_PARAMS = -32_602
-      # An application code: MCP keeps -32000 to -32099 for itself.
+      # Application codes: MCP keeps -32000 to -32099 for itself.
       INSUFFICIENT_SCOPE = -31_001
+      PAYMENT_REQUIRED = -31_002
 
       # +tools+ maps each tool name to the one scope it requires, such as
       # +{ "get_order" => "orders:read" }+. +reporter+ is the process's one {UsageReporter}.
-      def initialize(app, verifier:, metadata:, tools:, reporter:, max_body_bytes: MAX_BODY_BYTES)
-        super(app, verifier: verifier, metadata: metadata)
+      # +billing_url+ is your page where a Consumer buys credits.
+      def initialize(app, verifier:, metadata:, tools:, reporter:, max_body_bytes: MAX_BODY_BYTES, billing_url: nil)
+        super(app, verifier: verifier, metadata: metadata, reporter: reporter, billing_url: billing_url)
         @scopes = ScopeMap.from_pairs(tools.map { |name, scope| [TOOLS_CALL, name.to_s, scope] })
-        @reporter = reporter
         @max_body_bytes = max_body_bytes
         @scope_refusal = metadata.challenge("insufficient_scope")
       end
 
       private
 
-      def handle(claims, env)
+      def handle(claims, stopped, env)
         method = env["REQUEST_METHOD"]
         return @app.call(env) if PASS_METHODS.include?(method)
         # A body under any other method could carry a tool call: refuse it.
@@ -203,8 +238,11 @@ module Keelie
           begin
             @scopes.check(claims, TOOLS_CALL, name)
           rescue InsufficientScope
-            return error(403, id, INSUFFICIENT_SCOPE, "Insufficient scope", "www-authenticate" => @scope_refusal)
+            return error(403, id, INSUFFICIENT_SCOPE, "Insufficient scope",
+                         headers: { "www-authenticate" => @scope_refusal })
           end
+          return error(402, id, PAYMENT_REQUIRED, STOP_DETAILS[stopped], data: told(stopped)) if stopped
+
           tool = name
         end
 
@@ -231,9 +269,10 @@ module Keelie
         body
       end
 
-      def error(status, id, code, message, headers = {})
+      def error(status, id, code, message, headers: {}, data: nil)
         Log.info("apiable.mcp_refused status=#{status} code=#{code}")
-        body = JSON.generate({ "jsonrpc" => "2.0", "id" => id, "error" => { "code" => code, "message" => message } })
+        failure = { "code" => code, "message" => message, "data" => data }.compact
+        body = JSON.generate({ "jsonrpc" => "2.0", "id" => id, "error" => failure })
         Rack.respond(status, headers.merge("content-type" => "application/json"), body)
       end
     end

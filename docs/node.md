@@ -56,7 +56,7 @@ const scopes = new ScopeMap({ "GET /v1/orders/:orderId": "orders:read" });
 const reporter = new UsageReporter(keelie);
 
 const app = express();
-app.use(tokenGuard({ verifier, metadata }));
+app.use(tokenGuard({ verifier, metadata, reporter }));
 
 app.get("/v1/orders/:orderId", scopeGuard(scopes, metadata), (req, res) => {
   const claims = req.keelieClaims!;
@@ -80,7 +80,8 @@ What each line does:
 
 - `tokenGuard` checks the token of every request under your address, except a CORS preflight. It
   refuses a missing or bad token with `401`, before your route runs. It puts the claims on
-  `req.keelieClaims`.
+  `req.keelieClaims`. With `reporter`, it also refuses a Consumer who has nothing left to spend, with
+  `402`. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend).
 - `scopeGuard` refuses a token that does not carry the scope of the route, with `403`.
 - `reporter.record` puts one usage event in memory and returns at once. A timer sends the events to
   keelie every 5 seconds. `credits` is what the call costs the Consumer. `consumerId` names the
@@ -103,6 +104,7 @@ Then check it as in steps 6 and 7 of the quickstart.
 | Tell an agent where to get a token (RFC 9728) | `ProtectedResourceMetadata`, served by each guard |
 | Serve your AI Catalog | `AiCatalog`, and `aiCatalog` in Express |
 | Report usage, and charge an outcome once | `UsageReporter` |
+| Stop a caller that has nothing left to spend | `UsageReporter` and the guards. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Talk to keelie with your SDK credential | `sdkCredential` |
 
 The core, `keelie`, has no framework in it. The Express adapters are in `keelie/express`. Another
@@ -208,7 +210,7 @@ itself, and a route matches only itself. Answer `InsufficientScope` with `403`.
 ## `tokenGuard` (Express)
 
 ```ts
-app.use(tokenGuard({ verifier, metadata }));
+app.use(tokenGuard({ verifier, metadata, reporter?, billingUrl? }));
 ```
 
 | Request | Answer |
@@ -216,7 +218,8 @@ app.use(tokenGuard({ verifier, metadata }));
 | `GET` or `HEAD` of the metadata address | `200`, the metadata. No token is needed. |
 | No Bearer token | `401`, `WWW-Authenticate: Bearer resource_metadata="..."` |
 | A token that does not verify | `401`, `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`, an empty body. The same answer for every reason. |
-| A token that verifies | Your route runs, with the claims on `req.keelieClaims`. |
+| A caller that has nothing left to spend, with `reporter` | `402`, with the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
+| Any other token that verifies | Your route runs, with the claims on `req.keelieClaims`. |
 | A path outside your address, or a CORS preflight | Your app, untouched. |
 | An `OPTIONS` that is not a CORS preflight | The same as any other method: a token is needed. |
 
@@ -276,7 +279,7 @@ Express the request's own value for that part, not the template. There, call
 ## `mcpGuard` (Express)
 
 ```ts
-app.use(mcpGuard({ verifier, metadata, tools, reporter, maxBodyBytes? }));
+app.use(mcpGuard({ verifier, metadata, tools, reporter, maxBodyBytes?, billingUrl? }));
 app.post("/mcp", (req, res) => transport.handleRequest(req, res, req.body));
 ```
 
@@ -285,6 +288,7 @@ app.post("/mcp", (req, res) => transport.handleRequest(req, res, req.body));
 | `tools` | Each tool name and the one scope it requires, such as `{ classify: "classify:run" }`. A tool that is not here is refused. |
 | `reporter` | The process's one `UsageReporter`. |
 | `maxBodyBytes` | The largest body it reads. 4 MiB. |
+| `billingUrl` | Your page where a Consumer buys credits. |
 
 Give the MCP endpoint itself as the `resource` of the metadata, such as
 `https://api.example.com/mcp`. **Mount it before any body parser.** It reads the body once, checks
@@ -297,6 +301,7 @@ It answers as the Python `McpGuard` does:
 |---|---|
 | A `tools/call` whose tool's scope the token carries | Your server. One `tool_call` event is recorded when your server starts a `2xx` response. |
 | A `tools/call` whose tool's scope the token lacks, or that is not mapped | `403`, JSON-RPC `-31001`, `WWW-Authenticate: Bearer error="insufficient_scope"`. The answer does not name the scope. |
+| A `tools/call` of a caller that has nothing left to spend | `402`, JSON-RPC `-31002`. `data` holds the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Any other JSON-RPC method | Your server, with no scope check. |
 | A body that is not UTF-8 JSON, or is nested too deeply | `400`, `-32700` |
 | A batch (an array), a body that is not an object, a key given twice, or a `tools/call` with no `id` | `400`, `-32600` |
@@ -407,6 +412,31 @@ A batch that keelie answers with `401` or `409` is sent 5 times at most. Then it
 `apiable.usage_dropped events=... reason=refused status=...`. A network error or a `5xx` has no
 such limit.
 
+## Stop a caller that has nothing left to spend
+
+A Consumer can use all their credits, or reach the usage limit of the month, long before their token
+expires. Give your guard the reporter, and pass `credits` to `record()`. The guard then answers
+`402` with the reason, and your route does not run. After a top-up, a higher limit or a new month,
+the calls work again within seconds.
+
+```ts
+app.use(tokenGuard({ verifier, metadata, reporter, billingUrl: "https://portal.example.com/billing" }));
+```
+
+The SDK never asks keelie while a request waits. So the first calls of a new caller pass, and calls
+that run at the same time can go below zero. The [Python
+reference](python.md#stop-a-caller-that-has-nothing-left-to-spend) lists the answers, the reasons
+and these limits. They are the same here.
+
+### `reporter.stopped(claims): StopReason | null`
+
+Why the call of this token must be refused, or `null`. It makes no network call and never throws.
+The guards call it for you. Call it yourself when you verify tokens in your own code, or to keep
+your free routes open: leave the reporter out of the guard, and check it in the routes that cost
+credits.
+
+`StopReason` is `"credits"`, `"spend_limit"`, `"subscription_inactive"` or `"credential_revoked"`.
+
 ## `sdkCredential`
 
 ```ts
@@ -427,7 +457,8 @@ This is what the Python quickstart's `SdkCredential` class does; in Node it is p
 
 Each line is one fixed event name and its fields, the same names as in Python, such as
 `apiable.token_rejected reason=expired`. By default `warn` goes to `console.warn`, and `info` and
-`debug` are dropped. Send them to your own logger:
+`debug` are dropped. The [Python reference](python.md#logs) says what each event means. Send them to
+your own logger:
 
 ```ts
 import { setLogger } from "keelie";

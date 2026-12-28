@@ -23,6 +23,7 @@ export {
 export { SigningKeys, type Fetch, type SigningKeysOptions, type Status } from "./keys.js";
 export { setLogger, type Logger } from "./log.js";
 export { InsufficientScope, ScopeMap } from "./scopes.js";
+export type { StopReason } from "./standings.js";
 export {
   TokenRejected,
   TokenVerifier,

@@ -67,7 +67,7 @@ await using var reporter = new UsageReporter(keelie);
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 KeelieLogging.LoggerFactory = app.Services.GetRequiredService<ILoggerFactory>();
-app.UseKeelieTokenGuard(verifier, metadata);
+app.UseKeelieTokenGuard(verifier, metadata, reporter);
 
 app.MapGet("/v1/orders/{orderId}", (string orderId, HttpContext http) =>
 {
@@ -89,7 +89,9 @@ What each line does:
   token of your SDK credential, keeps it until shortly before it expires, and mints again on a `401`.
 - `UseKeelieTokenGuard` checks the token of each request under your address. It refuses a missing
   or bad token with `401`, before your endpoint runs, and puts the claims on the request. A CORS
-  preflight passes with no token (see [`UseKeelieTokenGuard`](#usekeelietokenguard)).
+  preflight passes with no token (see [`UseKeelieTokenGuard`](#usekeelietokenguard)). With
+  `reporter`, it also refuses a Consumer who has nothing left to spend, with `402`. See
+  [the stop](#stop-a-caller-that-has-nothing-left-to-spend).
 - `RequireKeelieScope` refuses a token that does not carry the scope of the endpoint, with `403`.
 - `reporter.Record` puts one usage event in memory and returns at once. A background task sends the
   events to keelie every 5 seconds. `credits` is what the call costs the Consumer. `consumerId` names
@@ -117,6 +119,7 @@ request.
 | Tell an agent where to get a token (RFC 9728) | `ProtectedResourceMetadata`, served by each guard |
 | Serve your AI Catalog | `AiCatalog`, and `UseKeelieAiCatalog` |
 | Report usage, and charge an outcome once | `UsageReporter` |
+| Stop a caller that has nothing left to spend | `UsageReporter` and the guards. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Talk to keelie with your SDK credential | `SdkCredential` |
 | Logs | `KeelieLogging` |
 
@@ -230,7 +233,11 @@ and a route matches only itself. There is no prefix and no wildcard.
 ## `UseKeelieTokenGuard`
 
 ```csharp
-app.UseKeelieTokenGuard(verifier, metadata);
+app.UseKeelieTokenGuard(
+    TokenVerifier verifier,
+    ProtectedResourceMetadata metadata,
+    UsageReporter? reporter = null,
+    string? billingUrl = null)
 ```
 
 | Request | Answer |
@@ -238,7 +245,8 @@ app.UseKeelieTokenGuard(verifier, metadata);
 | `GET` or `HEAD` of the metadata address | `200`, the metadata. No token is needed. |
 | No Bearer token | `401`, `WWW-Authenticate: Bearer resource_metadata="..."` |
 | A token that does not verify | `401`, `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`, an empty body. The same answer for every reason. |
-| A token that verifies | Your endpoint runs. It reads the claims with `HttpContext.GetKeelieClaims()`. |
+| A caller that has nothing left to spend, with `reporter` | `402`, with the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
+| Any other token that verifies | Your endpoint runs. It reads the claims with `HttpContext.GetKeelieClaims()`. |
 | A path outside your address | Your app, untouched. |
 | A CORS preflight: `OPTIONS` with an `Origin` and an `Access-Control-Request-Method` header, and none of the headers `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override` | Your app, untouched. |
 | Any other `OPTIONS` request | Checked like any other method. No token gets `401`. |
@@ -310,7 +318,8 @@ app.UseKeelieMcpGuard(
     ProtectedResourceMetadata metadata,
     IReadOnlyDictionary<string, string> tools,
     UsageReporter reporter,
-    int maxBodyBytes = 4 * 1024 * 1024)
+    int maxBodyBytes = 4 * 1024 * 1024,
+    string? billingUrl = null)
 ```
 
 | Argument | Value |
@@ -318,6 +327,7 @@ app.UseKeelieMcpGuard(
 | `tools` | Each tool name and the one scope it requires, such as `["classify"] = "classify:run"`. A tool that is not here is refused. |
 | `reporter` | The process's one `UsageReporter`. |
 | `maxBodyBytes` | The largest body it reads. 4 MiB. |
+| `billingUrl` | Your page where a Consumer buys credits. |
 
 Give the MCP endpoint itself as the `resource` of the metadata, such as
 `https://api.example.com/mcp`. It works in front of `MapMcp` from the official MCP C# SDK
@@ -330,6 +340,7 @@ It answers as the Python `McpGuard` does:
 |---|---|
 | A `tools/call` whose tool's scope the token carries | Your server. One `tool_call` event is recorded when your server starts a `2xx` response. |
 | A `tools/call` whose tool's scope the token lacks, or that is not mapped | `403`, JSON-RPC `-31001`, `WWW-Authenticate: Bearer error="insufficient_scope"`. The answer does not name the scope. |
+| A `tools/call` of a caller that has nothing left to spend | `402`, JSON-RPC `-31002`. `data` holds the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Any other JSON-RPC method: `initialize`, `ping`, `tools/list`, `notifications/*`, `resources/*`, `prompts/*` | Your server, with no scope check. |
 | A body that is not UTF-8 JSON, or is nested too deeply | `400`, `-32700` |
 | A batch (an array), a body that is not an object, a key given twice, or a `tools/call` with no `id` | `400`, `-32600` |
@@ -448,7 +459,7 @@ explains why.
 
 ### `reporter.Start()`
 
-Starts the background task. The first `Record()` starts it too.
+Starts the background task. The first `Record()` or `Stopped()` starts it too.
 
 ### `await reporter.CloseAsync(TimeSpan? timeout = null)`
 
@@ -467,6 +478,31 @@ answer. Events that are still in the buffer are then lost.
 | A network error, `401`, `408`, `409`, `429`, `5xx` | Keeps the batch, and sends it again after one interval, with the same `Idempotency-Key` and the same body. keelie keeps each event once. |
 | `401` or `409` for the fifth time for the same batch | Drops the batch, with `apiable.usage_dropped events=N reason=refused`. A revoked credential gets these answers for good. The batches after it are then sent. |
 | Any other answer | Drops the batch, with a log line. A retry gets the same answer. |
+
+## Stop a caller that has nothing left to spend
+
+A Consumer can use all their credits, or reach the usage limit of the month, long before their token
+expires. Give your guard the reporter, and pass `credits` to `Record()`. The guard then answers
+`402` with the reason, and your route does not run. After a top-up, a higher limit or a new month,
+the calls work again within seconds.
+
+```csharp
+app.UseKeelieTokenGuard(verifier, metadata, reporter, "https://portal.example.com/billing");
+```
+
+The SDK never asks keelie while a request waits. So the first calls of a new caller pass, and calls
+that run at the same time can go below zero. The [Python
+reference](python.md#stop-a-caller-that-has-nothing-left-to-spend) lists the answers, the reasons
+and these limits. They are the same here.
+
+### `reporter.Stopped(Claims claims)`
+
+Why the call of this token must be refused, or `null`. It makes no network call and never throws.
+The guards call it for you. Call it yourself when you verify tokens in your own code, or to keep
+your free routes open: leave the reporter out of the guard, and check it in the routes that cost
+credits.
+
+It returns a `StopReason`: `Credits`, `SpendLimit`, `SubscriptionInactive` or `CredentialRevoked`.
 
 ## `SdkCredential`
 
@@ -537,6 +573,8 @@ ASP.NET Core logs information by default, so the `apiable.token_rejected` lines 
 | `apiable.keys_not_refreshed` | Warning |
 | `apiable.key_skipped` | Warning |
 | `apiable.mcp_refused` | Information |
+| `apiable.caller_stopped reason=...` | Information |
+| `apiable.standings_not_read` | Warning |
 | `apiable.usage_event_invalid reason=...` | Warning |
 | `apiable.usage_sent` | Debug |
 | `apiable.usage_not_sent` | Warning |
