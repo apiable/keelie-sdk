@@ -46,6 +46,9 @@ process after each invocation. The SDK has no disk buffer. Await `reporter.aclos
 invocation ends, or the events in memory are lost. Make sure that the lifespan shutdown runs, or
 call `aclose()` yourself at the end of the handler.
 
+A new process knows no caller, so the [stop](#stop-a-caller-that-has-nothing-left-to-spend) works
+only in a process that serves many calls.
+
 ## Supported features
 
 - [Verify a token](#tokenverifier)
@@ -56,6 +59,7 @@ call `aclose()` yourself at the end of the handler.
 - [Tell an agent where to get a token](#protectedresourcemetadata)
 - [Serve your AI Catalog](#aicatalog)
 - [Report usage](#usagereporter)
+- [Stop a caller that has nothing left to spend](#stop-a-caller-that-has-nothing-left-to-spend)
 - [Logs](#logs)
 - [Test with no network](#test-with-no-network)
 - [When keelie is down](when-keelie-is-down.md)
@@ -200,15 +204,25 @@ ASGI middleware for a REST API. It checks the token of each request under your a
 the claims in `request.state.apiable_claims`.
 
 ```python
-app.add_middleware(TokenGuard, verifier=verifier, metadata=metadata)
+app.add_middleware(
+    TokenGuard,
+    verifier=verifier,
+    metadata=metadata,
+    reporter=reporter,
+    billing_url="https://portal.example.com/billing",
+)
 ```
+
+`reporter` is the one `UsageReporter` of the process. Without it, the guard refuses nobody for
+their credits. `billing_url` is optional: your page where a Consumer buys credits.
 
 | Request | Answer |
 |---|---|
 | `GET` or `HEAD` of the metadata address | `200`, the metadata. No token is needed. |
 | No Bearer token | `401`, `WWW-Authenticate: Bearer resource_metadata="..."` |
 | A token that does not verify | `401`, `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`, an empty body. The same answer for every reason. |
-| A token that verifies | Your route runs. |
+| A caller that has nothing left to spend, with `reporter` | `402`, with the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
+| Any other token that verifies | Your route runs. |
 | A path outside your address, a CORS preflight, a WebSocket | Your app, untouched. |
 | Any other `OPTIONS` | Guarded like any other method. A token is needed. |
 
@@ -243,6 +257,7 @@ McpGuard(
     reporter: UsageReporter,
     *,
     max_body_bytes: int = 4 * 1024 * 1024,
+    billing_url: str | None = None,
 )
 ```
 
@@ -260,6 +275,7 @@ not in the map is refused. Give the MCP endpoint itself as the `resource` of the
 |---|---|
 | `tools/call` with the scope of the tool | Your server. One usage event, `unit="tool_call"`, when your server starts a `2xx` answer. |
 | `tools/call` without the scope, or for a tool that is not in the map | `403`, JSON-RPC error `-31001`, `WWW-Authenticate: Bearer error="insufficient_scope"`. The answer does not name the scope. |
+| `tools/call` of a caller that has nothing left to spend | `402`, JSON-RPC error `-31002`. `data` holds the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | `initialize`, `ping`, `tools/list`, `notifications/*`, `resources/*`, `prompts/*` | Your server, with no scope check. |
 | A body that is not UTF-8 JSON, or is nested too deeply | `400`, `-32700` |
 | A batch, a key given twice, a `tools/call` with no `id` | `400`, `-32600` |
@@ -459,6 +475,75 @@ keelie refuses an event older than the start of the previous month.
 
 ---
 
+## Stop a caller that has nothing left to spend
+
+A Consumer can use all their credits, or reach the usage limit of the month, long before their
+token expires. The SDK then refuses the next call, inside your process. Give your guard the
+reporter, and pass `credits` to `record()`. There is nothing else to turn on.
+
+1. keelie answers each usage report with the credits that its callers have left.
+2. The SDK takes the cost of each call off that number, as your app records it. Callers of one
+   subscription share it.
+3. At zero, the guard answers `402`.
+4. While a caller is stopped, the SDK asks keelie about it every 5 seconds. After a top-up, a
+   higher limit or a new month, the calls work again within seconds.
+
+`TokenGuard` answers with a problem body. `McpGuard` puts `reason` and `billing_url` in the `data`
+of the JSON-RPC error.
+
+```json
+{
+  "title": "Payment required",
+  "status": 402,
+  "detail": "There are no credits left. Buy credits, then try again.",
+  "reason": "credits",
+  "billing_url": "https://portal.example.com/billing"
+}
+```
+
+| `reason` | Meaning | Answer |
+|---|---|---|
+| `credits` | No credits are left. | `402` |
+| `spend_limit` | The usage limit of this month is reached. | `402` |
+| `subscription_inactive` | The subscription is canceled, suspended or not paid. | `402` |
+| `credential_revoked` | The credential is revoked. | `401`, the same answer as for a token that does not verify. |
+
+`402` and not `429`: many clients retry a `429`, and only a payment or a new month helps here.
+
+### What the stop does not do
+
+- **It does not see a call before it ends.** The SDK checks when a call starts, and counts when your
+  app records it. Calls that run at the same time all pass, so a parallel burst can go below zero.
+- **It does not know a new caller.** The first calls of a caller pass, in each process, until keelie
+  answers. That takes one round trip.
+- **It does not work on a serverless platform that starts a new process for each call.** Every call
+  there is a first call. The token lifetime is then the bound.
+- **Each process counts its own calls.** It hears of the calls of the other processes with each
+  answer from keelie, at most 5 seconds later. With several processes, a fast caller can go below
+  zero by what the others serve in that time.
+- **It does not limit free calls.** A stopped caller is refused on every route under `TokenGuard`,
+  free routes too. But a caller with credits can make any number of calls that cost nothing.
+
+To limit a burst and free calls, put a rate limit on your API too, such as calls per second for
+each `claims.azp`. Your gateway or your framework can do it.
+
+When keelie does not answer for a minute, the stop ends, and calls pass until the token expires. See
+[When keelie is down](when-keelie-is-down.md).
+
+### `reporter.stopped(claims: Claims) -> str | None`
+
+Why the call of this token must be refused, or `None`. It returns one `reason` of the table. It
+makes no network call and never raises. The guards call it for you. Call it yourself when you
+verify tokens in your own code, or to keep your free routes open: leave `reporter` out of
+`TokenGuard`, and check it in the routes that cost credits.
+
+```python
+if reporter.stopped(claims) is not None:
+    raise HTTPException(status_code=402)
+```
+
+---
+
 ## Logs
 
 The SDK logs through the standard `logging` module, under the logger `apiable`. It never logs a
@@ -473,6 +558,8 @@ token or a secret.
 | `apiable.keys_not_refreshed` | WARNING | A fetch failed, or brought no usable signing key. The keys in hand go on verifying. |
 | `apiable.key_skipped` | WARNING | The SDK could not load one key of the set. The rest of the set loads. Only a key's public part is read, so a key published with its private part still loads. |
 | `apiable.mcp_refused` | INFO | `McpGuard` refused a request. |
+| `apiable.caller_stopped reason=...` | INFO | A guard refused a caller that has nothing left to spend. |
+| `apiable.standings_not_read` | WARNING | keelie did not say what callers have left. The SDK stops nobody new until it answers. One line for each outage. |
 | `apiable.usage_event_invalid reason=...` | WARNING | `record()` left out an event that keelie would refuse. |
 | `apiable.usage_not_sent` | WARNING | A batch failed and waits for a retry. |
 | `apiable.usage_flush_failed` | WARNING | The background task met an error. It sends again after one interval. |

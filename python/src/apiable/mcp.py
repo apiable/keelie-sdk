@@ -27,6 +27,8 @@ Every refusal is a JSON-RPC error:
   removed batches in 2025-06-18, so a 2025-03-26 client that batches is cut.
 - ``400``, ``-32602``: a ``tools/call`` whose ``params.name`` is not a string.
 - ``413``, ``-32600``: the body is larger than ``max_body_bytes``.
+- ``402``, ``-31002``: a ``tools/call`` of a caller that has nothing left to spend. ``data``
+  holds the ``reason``, and your ``billing_url`` when you gave one. Other methods pass.
 - ``403``, ``-31001``, with ``WWW-Authenticate: Bearer error="insufficient_scope"``:
   the token does not carry the tool's scope. The answer does not name the
   scope, on purpose: an unmapped tool and an unscoped tool look the same, so the
@@ -54,8 +56,9 @@ from apiable.discovery import (
     Send,
     respond,
 )
-from apiable.guard import Guard
+from apiable.guard import STOP_DETAIL, Guard
 from apiable.scopes import InsufficientScope, ScopeMap
+from apiable.standings import StopReason
 from apiable.tokens import Claims, TokenVerifier
 from apiable.usage import UsageReporter
 
@@ -73,8 +76,9 @@ _PASS_METHODS = frozenset({"GET", "HEAD", "DELETE"})
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 INVALID_PARAMS = -32602
-# An application code: MCP keeps -32000 to -32099 for itself.
+# Application codes: MCP keeps -32000 to -32099 for itself.
 INSUFFICIENT_SCOPE = -31001
+PAYMENT_REQUIRED = -31002
 
 
 class _DuplicateKey(Exception):
@@ -120,14 +124,22 @@ class McpGuard(Guard):
         reporter: UsageReporter,
         *,
         max_body_bytes: int = MAX_BODY_BYTES,
+        billing_url: str | None = None,
     ) -> None:
-        super().__init__(app, verifier, metadata)
+        super().__init__(app, verifier, metadata, reporter, billing_url=billing_url)
         self._scopes = ScopeMap({(TOOLS_CALL, name): scope for name, scope in tools.items()})
-        self._reporter = reporter
+        self._usage = reporter
         self._max_body_bytes = max_body_bytes
         self._scope_refusal = metadata.challenge("insufficient_scope").encode()
 
-    async def handle(self, claims: Claims, scope: Scope, receive: Receive, send: Send) -> None:
+    async def handle(
+        self,
+        claims: Claims,
+        stopped: StopReason | None,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+    ) -> None:
         if scope["method"] in _PASS_METHODS:
             await self._app(scope, receive, send)
             return
@@ -185,6 +197,16 @@ class McpGuard(Guard):
                     [(b"www-authenticate", self._scope_refusal)],
                 )
                 return
+            if stopped is not None:
+                await _error(
+                    send,
+                    402,
+                    request_id,
+                    PAYMENT_REQUIRED,
+                    STOP_DETAIL[stopped],
+                    data=self._stop(stopped),
+                )
+                return
 
         await self._app(scope, _replay(bytes(body), receive), self._count(send, claims, tool))
 
@@ -197,7 +219,7 @@ class McpGuard(Guard):
             if message["type"] == "http.response.start":
                 status = message.get("status")
                 if isinstance(status, int) and 200 <= status < 300:
-                    self._reporter.record(
+                    self._usage.record(
                         claims.azp, tool, unit="tool_call", consumer_id=claims.consumer_id
                     )
             await send(message)
@@ -226,10 +248,13 @@ async def _error(
     code: int,
     message: str,
     headers: list[tuple[bytes, bytes]] | None = None,
+    data: dict[str, str] | None = None,
 ) -> None:
     logger.info("apiable.mcp_refused status=%d code=%d", status, code)
+    error: dict[str, object] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
     body = json.dumps(
-        {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}},
-        separators=(",", ":"),
+        {"jsonrpc": "2.0", "id": request_id, "error": error}, separators=(",", ":")
     ).encode()
     await respond(send, status, [*(headers or []), (b"content-type", b"application/json")], body)

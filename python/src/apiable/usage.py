@@ -22,6 +22,12 @@ the event's key from the outcome ID, with :data:`KEELIE_OUTCOME_NAMESPACE`. The
 same outcome then has the same key on every repeat, in every process and in
 every language, and keelie keeps the key in every month. A repeat burns nothing.
 
+keelie answers each report with the credits its callers have left. The reporter counts
+them down as your app records use (see ``standings``), and :meth:`UsageReporter.stopped`
+says why a call must be refused. The guards ask it for you when you give them the
+reporter. The reporter also asks keelie, in the background, about a caller it sees for the
+first time, and at each interval about the callers it refuses.
+
 A report that fails never stops a request:
 
 - A network error, a ``401``, ``408``, ``409``, ``429`` or a ``5xx`` keeps the
@@ -52,6 +58,8 @@ import contextlib
 import json
 import logging
 import re
+import threading
+import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
@@ -61,10 +69,14 @@ from uuid import UUID
 
 import httpx
 
+from apiable.standings import Caller, Standings, StopReason
+from apiable.tokens import Claims
+
 logger = logging.getLogger(__name__)
 
-# The one place that names keelie's usage endpoint.
+# The one place that names keelie's usage endpoints.
 PATH = "/usage-events:report"
+STANDINGS_PATH = "/usage-standings:check"
 
 UNITS = frozenset({"request", "tool_call", "token", "outcome"})
 OUTCOME = "outcome"
@@ -86,6 +98,11 @@ BATCH_SIZE = 50
 FLUSH_INTERVAL_SECONDS = 5.0
 MAX_BUFFERED_EVENTS = 10_000
 CLOSE_TIMEOUT_SECONDS = 10.0
+# The most callers keelie takes in one check.
+MAX_CHECKED_CALLERS = 1000
+# A pause after a check that did not wait for the interval, so a process that meets many new
+# callers asks about them together.
+_CHECK_PAUSE_SECONDS = 0.25
 
 # The answers that can change on a retry. Every other failure drops the batch. A
 # ``401`` is one: the client's auth fetches a new token for the next try.
@@ -130,9 +147,17 @@ class UsageReporter:
         self._client = client
         self._batch_size = batch_size
         self._interval = flush_interval_seconds
-        self._events: deque[_EventBody] = deque(maxlen=max_buffered_events)
+        self._max_buffered = max_buffered_events
+        self._events: deque[_EventBody] = deque()
+        # A record from a worker thread and the loop's own task both take from the buffer.
+        self._buffer_lock = threading.Lock()
         # The batch on its way, kept as sent: a retry repeats its key and its body.
-        self._pending: tuple[str, bytes, int] | None = None
+        self._pending: tuple[str, bytes, list[_EventBody]] | None = None
+        self._standings = Standings()
+        # Whether the buffer must be sent before the interval ends.
+        self._hurry = False
+        # False after a check that failed, so an outage writes one log line and not one each time.
+        self._checks_work = True
         # How often keelie answered the pending batch with a 401 or a 409.
         self._refusals = 0
         self._dropped = 0
@@ -217,22 +242,55 @@ class UsageReporter:
             event["credits"] = cost
         if consumer is not None:
             event["consumer_id"] = str(consumer)
-        if len(self._events) == self._events.maxlen:
-            # The deque drops the oldest event to take this one.
-            self._dropped += 1
-        self._events.append(event)
-        full = len(self._events) >= self._batch_size
+        # Before the event is in the buffer: the task can send and settle it at once.
+        empty = self._standings.spend(_caller(event), _cost(event), time.monotonic())
+        gone = None
+        with self._buffer_lock:
+            if len(self._events) >= self._max_buffered:
+                gone = self._events.popleft()
+                self._dropped += 1
+            self._events.append(event)
+            full = len(self._events) >= self._batch_size
+        if gone is not None:
+            self._settle([gone])
+        # With ``empty`` the last credits are gone: tell keelie now, so a top-up can start and
+        # other processes hear of it.
+        if full or empty:
+            self._hurry = True
+        self._wake_task(full or empty)
+
+    def stopped(self, claims: Claims) -> StopReason | None:
+        """Why the call of this token must be refused, or None. It makes no network call.
+
+        - ``credits``: the balance is used up.
+        - ``spend_limit``: the spend limit of this month is reached.
+        - ``subscription_inactive``: the subscription is canceled, suspended or not paid.
+        - ``credential_revoked``: the credential is revoked.
+
+        Ask it at the start of a call, after the token verified. ``TokenGuard`` and
+        ``McpGuard`` do so when they have the reporter. A caller this process has not seen
+        passes, and the reporter asks keelie about it at once.
+        """
+        if self._closed or not _name_ok(claims.azp):
+            return None
+        consumer = None if claims.consumer_id is None else str(claims.consumer_id)
+        reason, ask_now = self._standings.stopped((claims.azp, consumer), time.monotonic())
+        self._wake_task(ask_now)
+        return reason
+
+    def _wake_task(self, now: bool) -> None:
+        """Make sure the task runs, and with ``now``, that it does not wait for its interval."""
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            # A thread with no event loop, such as a sync route in the thread pool.
-            # ``deque.append`` is safe there. The loop's own task sends the event.
-            if full and self._loop is not None and self._wake is not None:
+            # A thread with no event loop, such as a sync route in the thread pool. The loop's
+            # own task does the work.
+            if now and self._loop is not None and self._wake is not None:
                 with contextlib.suppress(RuntimeError):  # the loop is closed
                     self._loop.call_soon_threadsafe(self._wake.set)
             return
         self._ensure_task(loop)
-        if full and self._wake is not None:
+        if now and self._wake is not None:
             self._wake.set()
 
     async def start(self) -> None:
@@ -255,7 +313,7 @@ class UsageReporter:
                 await self._task
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._flush(), timeout)
-        lost = len(self._events) + (self._pending[2] if self._pending else 0)
+        lost = len(self._events) + (len(self._pending[2]) if self._pending else 0)
         if lost:
             logger.warning("apiable.usage_dropped events=%d reason=closed", lost)
 
@@ -267,29 +325,79 @@ class UsageReporter:
             self._task = loop.create_task(self._run(self._wake))
 
     async def _run(self, wake: asyncio.Event) -> None:
-        retry = False
+        due = time.monotonic() + self._interval
+        # After a failure of keelie or the network, nothing is sent before the next interval,
+        # whatever fills the buffer. Then the same batch goes again.
+        sent = True
+        # The same for the checks. A keelie that answers no check still gets the full batches.
+        answered = True
         while True:
-            if not retry:
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(wake.wait(), self._interval)
+            wait = due - time.monotonic()
+            if wait > 0:
+                if sent:
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(wake.wait(), wait)
+                else:
+                    await asyncio.sleep(wait)
             wake.clear()
+            at_interval = time.monotonic() >= due
+            asked = 0
             try:
-                retry = not await self._flush()
+                if at_interval or self._hurry:
+                    self._hurry = False
+                    sent = await self._flush()
+                # The answers of a flush bring the standing of the callers in it. Ask for the rest.
+                if sent and (at_interval or answered):
+                    asked = await self._check(stopped=at_interval)
+                    answered = asked >= 0
             except Exception as exc:  # noqa: BLE001 - the task must outlive any failure
                 logger.warning("apiable.usage_flush_failed error=%s", type(exc).__name__)
-                retry = True
-            if retry:
-                # keelie or the network failed. Wait one interval, whatever fills
-                # the buffer, then send the same batch again.
-                await asyncio.sleep(self._interval)
+                sent = False
+            if at_interval or not sent:
+                due = time.monotonic() + self._interval
+            elif asked > 0:
+                await asyncio.sleep(min(_CHECK_PAUSE_SECONDS, self._interval))
+
+    async def _check(self, *, stopped: bool) -> int:
+        """Ask keelie what the callers in question may still spend. Returns how many there were,
+        and -1 if keelie did not answer: the callers stay in question."""
+        callers = self._standings.to_ask(time.monotonic(), stopped=stopped)
+        for start in range(0, len(callers), MAX_CHECKED_CALLERS):
+            some = callers[start : start + MAX_CHECKED_CALLERS]
+            body = [
+                {"client_id": client_id}
+                if consumer_id is None
+                else {"client_id": client_id, "consumer_id": consumer_id}
+                for client_id, consumer_id in some
+            ]
+            try:
+                response = await self._client.post(STANDINGS_PATH, json={"callers": body})
+                error = None if response.is_success else f"status={response.status_code}"
+                answer = _json(response) if error is None else None
+            except Exception as exc:  # noqa: BLE001 - a check never stops the process
+                error, answer = f"error={type(exc).__name__}", None
+            if error is not None:
+                if self._checks_work:
+                    self._checks_work = False
+                    logger.warning("apiable.standings_not_read callers=%d %s", len(some), error)
+                return -1
+            self._checks_work = True
+            self._standings.read(answer, time.monotonic(), asked=some)
+        return len(callers)
 
     async def _flush(self) -> bool:
-        """Send every batch in the buffer. False if a batch must be sent again later."""
+        """Send what is in the buffer now. False if a batch must be sent again later.
+
+        Events that come in while it sends wait for the next flush. Otherwise a busy process
+        would send without end, a few events at a time, and never check its callers.
+        """
+        waiting = len(self._events)
         try:
-            while self._pending is not None or self._events:
+            while self._pending is not None or waiting > 0:
                 if self._pending is None:
                     self._pending = self._next_batch()
                     self._refusals = 0
+                    waiting -= len(self._pending[2])
                 if not await self._send(*self._pending):
                     return False
                 self._pending = None
@@ -297,15 +405,21 @@ class UsageReporter:
         finally:
             self._log_dropped()
 
-    def _next_batch(self) -> tuple[str, bytes, int]:
+    def _next_batch(self) -> tuple[str, bytes, list[_EventBody]]:
         events: list[_EventBody] = []
-        while self._events and len(events) < self._batch_size:
-            events.append(self._events.popleft())
+        with self._buffer_lock:
+            while self._events and len(events) < self._batch_size:
+                events.append(self._events.popleft())
         body = json.dumps({"events": events}, separators=(",", ":")).encode()
-        return str(uuid.uuid4()), body, len(events)
+        return str(uuid.uuid4()), body, events
 
-    async def _send(self, key: str, body: bytes, count: int) -> bool:
+    def _settle(self, events: list[_EventBody]) -> None:
+        for event in events:
+            self._standings.settle(_caller(event), _cost(event))
+
+    async def _send(self, key: str, body: bytes, events: list[_EventBody]) -> bool:
         """Send one batch. True when it is done with: kept by keelie, or dropped."""
+        count = len(events)
         try:
             response = await self._client.post(
                 PATH,
@@ -318,6 +432,9 @@ class UsageReporter:
         status = response.status_code
         if response.is_success:
             logger.debug("apiable.usage_sent events=%d", count)
+            # First the events, then the answer, which has them taken off already.
+            self._settle(events)
+            self._standings.read(_json(response), time.monotonic())
             return True
         if status in _REFUSED_STATUSES:
             self._refusals += 1
@@ -325,6 +442,7 @@ class UsageReporter:
                 logger.warning(
                     "apiable.usage_dropped events=%d reason=refused status=%d", count, status
                 )
+                self._settle(events)
                 return True
         if status in _RETRY_STATUSES or status >= 500:
             logger.warning("apiable.usage_not_sent events=%d status=%d", count, status)
@@ -335,12 +453,30 @@ class UsageReporter:
             status,
             _problem_type(response),
         )
+        self._settle(events)
         return True
 
     def _log_dropped(self) -> None:
         if self._dropped:
             logger.warning("apiable.usage_dropped events=%d reason=buffer_full", self._dropped)
             self._dropped = 0
+
+
+def _caller(event: _EventBody) -> Caller:
+    return event["client_id"], event.get("consumer_id")
+
+
+def _cost(event: _EventBody) -> Decimal:
+    return Decimal(event.get("credits", "0"))
+
+
+def _json(response: httpx.Response) -> object:
+    """The answer's body, or None when it is not JSON."""
+    try:
+        body: object = response.json()
+    except ValueError:
+        return None
+    return body
 
 
 def _uuid(value: object) -> UUID | None:
