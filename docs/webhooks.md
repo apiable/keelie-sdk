@@ -23,7 +23,7 @@ A webhook is a notification. It is not an invoice, and it moves no money.
 
 | Event | When keelie sends it |
 |---|---|
-| `usage.threshold` | The spend of a Consumer in this UTC month reached the alert level of its limit. |
+| `usage.threshold` | A Consumer is close to a limit, or reached it. See [Warn a Consumer before their calls stop](#warn-a-consumer-before-their-calls-stop). |
 | `subscription.created` | You subscribed a Consumer to a plan. |
 | `subscription.updated` | You changed a subscription, for example its spend cap. Also when the state of its automatic top-up changes. |
 | `credential.revoked` | A credential was revoked. It mints no new token. |
@@ -49,8 +49,8 @@ Each body is JSON with three members:
 
 The `data` of each event:
 
-- `usage.threshold`: `subscription_id`, `spent`, `limit`, `limit_applied` (`spend_cap` or
-  `cost_ceiling`) and `percent`.
+- `usage.threshold`: `subscription_id`, `spent`, `limit`, `limit_applied` (`credits`, `spend_cap`
+  or `cost_ceiling`) and `percent`.
 - `subscription.created` and `subscription.updated`: `id`, `subject_id`, `plan_id`, `status`,
   `spend_cap` (`null` when there is none), `spend_alert_percent`, `auto_reload` (`threshold`,
   `pack` and `monthly_limit`, or `null` when it is off) and `auto_reload_state`. When
@@ -58,6 +58,25 @@ The `data` of each event:
   charges nothing more. Ask the Consumer to top up and save a card, or send their new consent in
   `auto_reload`.
 - `credential.revoked`: `id`, `client_id`, `subscription_id` and `revoked_at`.
+
+## Warn a Consumer before their calls stop
+
+A Consumer's calls stop when their credits are used up, or when their spend this month reaches its
+limit. keelie sends `usage.threshold` twice for each limit: at the subscription's
+`spend_alert_percent` (80 unless you change it), and at 100. keelie sends no email to your
+Consumers. Pass the warning on to them.
+
+| `limit_applied` | `limit` | `spent` |
+|---|---|---|
+| `credits` | The balance after the last grant or top-up | The credits used since then |
+| `spend_cap`, `cost_ceiling` | The Consumer's limit, or the one of the plan | The credits used in this UTC month |
+
+- At `percent` 100, the calls stop. Send the Consumer to the page where they buy credits or raise
+  their limit.
+- A usage report that passes both levels at once sends one event, with `percent` 100.
+- While the automatic top-up works, there is no first warning for the credits: keelie buys the next
+  pack. A Consumer who still reaches zero gets the event with `percent` 100.
+- After a top-up or in a new month, the warnings start again.
 
 ## Check the signature
 

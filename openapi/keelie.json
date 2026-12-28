@@ -5941,6 +5941,14 @@
             "title": "Credit Balance",
             "type": "string"
           },
+          "credits_alert_reached": {
+            "description": "`true` when the Consumer used `spend_alert_percent` or more of the credits they had after their last grant or top-up. Warn the Consumer: their calls stop when no credits are left. Also `true` before the first credits. While the automatic top-up works, `true` only when none are left. Always `false` on a plan that sells no credits.",
+            "examples": [
+              false
+            ],
+            "title": "Credits Alert Reached",
+            "type": "boolean"
+          },
           "id": {
             "description": "The subscription id. Credentials are issued on it.",
             "examples": [
@@ -6004,7 +6012,7 @@
             "type": "array"
           },
           "spend_alert_percent": {
-            "description": "Where the Consumer is warned: a whole percent of the spend limit that applies, the lower of `spend_cap` and the plan's `cost_ceiling`.",
+            "description": "Where the Consumer is warned: a whole percent of the spend limit that applies, the lower of `spend_cap` and the plan's `cost_ceiling`. Also of their credits.",
             "examples": [
               80
             ],
@@ -6105,6 +6113,7 @@
           "spend_alert_percent",
           "spent_this_month",
           "spend_alert_reached",
+          "credits_alert_reached",
           "auto_reload_state",
           "auto_reload_card_saved",
           "cancel_at_period_end",
@@ -6150,7 +6159,7 @@
             ]
           },
           "spend_alert_percent": {
-            "description": "Where the Consumer is warned: a whole percent, 1 to 99, of the spend limit that applies. The limit that applies is the lower of `spend_cap` and the plan's `cost_ceiling`. `80` until it is set. It cannot be removed.",
+            "description": "Where the Consumer is warned: a whole percent, 1 to 99, of the spend limit that applies. The limit that applies is the lower of `spend_cap` and the plan's `cost_ceiling`. It warns at the same percent of their credits. `80` until it is set. It cannot be removed.",
             "examples": [
               90
             ],
@@ -7180,7 +7189,7 @@
         "description": "What a Provider sends to register a webhook endpoint.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer's spend reached the alert level of its limit. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold",
@@ -7432,7 +7441,7 @@
         "description": "A JSON Merge Patch of a webhook endpoint (RFC 7386).\n\n`forbid`: any other member is a 422. A member left out stays as it is. Every member always\nhas a value, so `null` is a 422. The factories stand for \"left out\" and are never read: the\nservice reads `model_fields_set`. A factory keeps `default` out of the contract.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer's spend reached the alert level of its limit. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold"
