@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
@@ -52,6 +53,12 @@ public sealed class UsageReporterOptions
 /// keeps each event once. An outcome's key is made from its outcome ID, so the same outcome has the
 /// same key on every repeat, in every process and in every language.
 /// </para>
+/// <para>
+/// keelie answers each report with the credits its callers have left. The reporter counts them down
+/// as your app records use, and <see cref="Stopped"/> says why a call must be refused. The guards ask
+/// it for you when you give them the reporter. The reporter also asks keelie, in the background, about
+/// a caller it sees for the first time, and at each interval about the callers it refuses.
+/// </para>
 /// <para>A report that fails never stops a request:</para>
 /// <list type="bullet">
 /// <item>A network error, a <c>401</c>, <c>408</c>, <c>409</c>, <c>429</c> or a <c>5xx</c> keeps the
@@ -71,6 +78,9 @@ public sealed class UsageReporter : IAsyncDisposable
 {
     /// <summary>The one place that names keelie's usage endpoint.</summary>
     public const string Path = "/usage-events:report";
+
+    /// <summary>The one place that names keelie's check of what callers have left.</summary>
+    public const string StandingsPath = "/usage-standings:check";
 
     /// <summary>
     /// The namespace of an outcome's key: <c>uuid5(KeelieOutcomeNamespace, outcomeId)</c>. Fixed for
@@ -100,9 +110,16 @@ public sealed class UsageReporter : IAsyncDisposable
     // How many times a batch may be answered 401 or 409 before it is dropped.
     private const int MaxRefusals = 5;
 
+    // The most callers keelie takes in one check.
+    private const int MaxCheckedCallers = 1000;
+
     private const int MaxNameLength = 255;
     private const decimal MaxAmount = 1_000_000_000m;
     private const string Category = "Keelie.UsageReporter";
+
+    // A pause after a check that did not wait for the interval, so a process that meets many new
+    // callers asks about them together.
+    private static readonly TimeSpan CheckPause = TimeSpan.FromSeconds(0.25);
 
     private static readonly Regex ProblemCode = new("^[a-z0-9-]{1,64}$", RegexOptions.CultureInvariant);
 
@@ -111,14 +128,19 @@ public sealed class UsageReporter : IAsyncDisposable
     private readonly TimeSpan _interval;
     private readonly int _max;
     private readonly object _gate = new();
-    private readonly LinkedList<string> _events = new();
+    private readonly LinkedList<Buffered> _events = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _stop = new();
+    private readonly Standings _standings = new();
     // The batch on its way, kept as sent: a retry repeats its key and its body. Only the one
     // flushing task reads or writes it.
     private Batch? _pending;
     private int _dropped;
     private bool _closed;
+    // The buffer must be sent before the interval ends.
+    private bool _hurry;
+    // False after a check that failed, so an outage writes one log line and not one each time.
+    private bool _checksWork = true;
     private Task? _task;
 
     /// <summary>A reporter that sends through <paramref name="keelie"/>.</summary>
@@ -244,7 +266,8 @@ public sealed class UsageReporter : IAsyncDisposable
             }
         });
 
-        bool full;
+        var buffered = new Buffered(json, new Caller(clientId, consumerId), credits ?? 0);
+        bool now;
         lock (_gate)
         {
             if (_closed)
@@ -254,20 +277,60 @@ public sealed class UsageReporter : IAsyncDisposable
             if (_events.Count >= _max)
             {
                 // The oldest event goes to take this one.
+                Settle([_events.First!.Value]);
                 _events.RemoveFirst();
                 _dropped++;
             }
-            _events.AddLast(json);
-            full = _events.Count >= _batchSize;
+            var empty = _standings.Spend(buffered.Caller, buffered.Cost, Now());
+            _events.AddLast(buffered);
+            // With empty, the last credits are gone: tell keelie now, so a top-up can start and
+            // other processes hear of it.
+            now = empty || _events.Count >= _batchSize;
+            _hurry |= now;
             _task ??= Task.Run(RunAsync);
         }
-        if (full)
+        if (now)
         {
             Wake();
         }
     }
 
-    /// <summary>Start the background task. <see cref="Record"/> starts it too; this is for a process that wants it running first.</summary>
+    /// <summary>
+    /// Why the call of this token must be refused, or <see langword="null"/> when it may run. It makes
+    /// no network call and never throws.
+    /// </summary>
+    /// <remarks>
+    /// Ask it at the start of a call, after the token verified. The guards of Keelie.AspNetCore do so
+    /// when they have the reporter. A caller this process has not seen passes, and the reporter asks
+    /// keelie about it at once.
+    /// </remarks>
+    /// <param name="claims">The claims of the verified token.</param>
+    public StopReason? Stopped(Claims claims)
+    {
+        if (claims is null || !NameOk(claims.Azp))
+        {
+            return null;
+        }
+        lock (_gate)
+        {
+            if (_closed)
+            {
+                return null;
+            }
+            _task ??= Task.Run(RunAsync);
+        }
+        var (reason, askNow) = _standings.Stopped(new Caller(claims.Azp, claims.ConsumerId), Now());
+        if (askNow)
+        {
+            Wake();
+        }
+        return reason;
+    }
+
+    /// <summary>
+    /// Start the background task. <see cref="Record"/> and <see cref="Stopped"/> start it too; this is
+    /// for a process that wants it running first.
+    /// </summary>
     public void Start()
     {
         lock (_gate)
@@ -324,7 +387,7 @@ public sealed class UsageReporter : IAsyncDisposable
         {
             lost = _events.Count;
         }
-        lost += _pending?.Count ?? 0;
+        lost += _pending?.Events.Count ?? 0;
         if (lost > 0)
         {
             Log.Warn(Category, "apiable.usage_dropped events={Events} reason=closed", lost);
@@ -349,69 +412,184 @@ public sealed class UsageReporter : IAsyncDisposable
         }
     }
 
+    /// <summary>A clock that only goes forward.</summary>
+    private static TimeSpan Now() => Stopwatch.GetElapsedTime(0);
+
     private async Task RunAsync()
     {
         var stop = _stop.Token;
-        var retry = false;
-        while (!stop.IsCancellationRequested)
+        var due = Now() + _interval;
+        // After a failure of keelie or the network, nothing is sent before the next interval, whatever
+        // fills the buffer. Then the same batch goes again.
+        var sent = true;
+        // The same for the checks. A keelie that answers no check still gets the full batches.
+        var answered = true;
+        try
         {
-            if (!retry)
+            while (true)
             {
+                var wait = due - Now();
+                if (wait > TimeSpan.Zero)
+                {
+                    if (sent)
+                    {
+                        await _wake.WaitAsync(wait, stop).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await Task.Delay(wait, stop).ConfigureAwait(false);
+                    }
+                }
+                stop.ThrowIfCancellationRequested();
+                // Clear the wake: a batch that fills while this round runs wakes the next.
+                _wake.Wait(0, CancellationToken.None);
+                // A timer counts whole milliseconds, so it can end a little early.
+                var atInterval = Now() >= due - TimeSpan.FromMilliseconds(1);
+                bool flush;
+                lock (_gate)
+                {
+                    flush = atInterval || _hurry;
+                    _hurry = false;
+                }
+                var asked = 0;
                 try
                 {
-                    await _wake.WaitAsync(_interval, stop).ConfigureAwait(false);
+                    if (flush)
+                    {
+                        sent = await FlushAsync(stop).ConfigureAwait(false);
+                    }
+                    // The answers of a flush bring the standing of the callers in it. Ask for the rest.
+                    if (sent && (atInterval || answered))
+                    {
+                        (asked, answered) = await CheckAsync(atInterval, stop).ConfigureAwait(false);
+                    }
                 }
-                catch (OperationCanceledException)
+                catch (Exception error) when (!stop.IsCancellationRequested)
                 {
-                    return;
+                    // The task must outlive any failure.
+                    Log.Warn(Category, "apiable.usage_flush_failed error={Error}", Log.ErrorName(error));
+                    sent = false;
                 }
-            }
-            // Clear the wake: a batch that fills while this flush runs wakes the next.
-            _wake.Wait(0, CancellationToken.None);
-            try
-            {
-                retry = !await FlushAsync(stop).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception error)
-            {
-                // The task must outlive any failure.
-                Log.Warn(Category, "apiable.usage_flush_failed error={Error}", Log.ErrorName(error));
-                retry = true;
-            }
-            if (retry)
-            {
-                // keelie or the network failed. Wait one interval, whatever fills the buffer, then
-                // send the same batch again.
-                try
+                if (atInterval || !sent)
                 {
-                    await Task.Delay(_interval, stop).ConfigureAwait(false);
+                    due = Now() + _interval;
                 }
-                catch (OperationCanceledException)
+                else if (asked > 0)
                 {
-                    return;
+                    await Task.Delay(CheckPause < _interval ? CheckPause : _interval, stop).ConfigureAwait(false);
                 }
             }
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // CloseAsync sends what is left.
+        }
     }
 
-    /// <summary>Send every batch in the buffer. False if a batch must be sent again later.</summary>
+    /// <summary>
+    /// Ask keelie what the callers in question may still spend. Returns how many there were, and
+    /// false if keelie did not answer: they stay in question.
+    /// </summary>
+    private async Task<(int Asked, bool Answered)> CheckAsync(bool stopped, CancellationToken cancel)
+    {
+        var callers = _standings.ToAsk(Now(), stopped);
+        foreach (var some in callers.Chunk(MaxCheckedCallers))
+        {
+            var body = Compat.WriteJson(writer =>
+            {
+                writer.WriteStartArray("callers");
+                foreach (var (clientId, consumerId) in some)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("client_id", clientId);
+                    if (consumerId is { } consumer)
+                    {
+                        writer.WriteString("consumer_id", consumer.ToString("D"));
+                    }
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            });
+            object? status = null;
+            string? failure = null;
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, KeelieHttp.UriFor(_keelie, StandingsPath));
+                request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                using var response = await _keelie.SendAsync(request, cancel).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    await ReadStandingsAsync(response, some, cancel).ConfigureAwait(false);
+                }
+                else
+                {
+                    status = (int)response.StatusCode;
+                }
+            }
+            catch (Exception error) when (!cancel.IsCancellationRequested)
+            {
+                failure = Log.ErrorName(error);
+            }
+            if (status is not null || failure is not null)
+            {
+                if (_checksWork && status is not null)
+                {
+                    Log.Warn(Category, "apiable.standings_not_read callers={Callers} status={Status}", some.Length, status);
+                }
+                else if (_checksWork)
+                {
+                    Log.Warn(Category, "apiable.standings_not_read callers={Callers} error={Error}", some.Length, failure);
+                }
+                _checksWork = false;
+                return (callers.Count, false);
+            }
+            _checksWork = true;
+        }
+        return (callers.Count, true);
+    }
+
+    /// <summary>Take in what an answer says its callers have left. An answer that is not JSON says nothing.</summary>
+    private async Task ReadStandingsAsync(HttpResponseMessage response, IReadOnlyCollection<Caller>? asked, CancellationToken cancel)
+    {
+        var body = await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            using var answer = JsonDocument.Parse(body);
+            if (Compat.AllText(answer.RootElement))
+            {
+                _standings.Read(answer.RootElement, Now(), asked);
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    /// <summary>Send what is in the buffer now. False if a batch must be sent again later.</summary>
+    /// <remarks>
+    /// Events that come in while it sends wait for the next flush. Otherwise a busy process would send
+    /// without end, a few events at a time, and never check its callers.
+    /// </remarks>
     private async Task<bool> FlushAsync(CancellationToken cancel)
     {
+        int waiting;
+        lock (_gate)
+        {
+            waiting = _events.Count;
+        }
         try
         {
             while (true)
             {
                 if (_pending is null)
                 {
-                    _pending = NextBatch();
+                    _pending = waiting > 0 ? NextBatch() : null;
                     if (_pending is null)
                     {
                         return true;
                     }
+                    waiting -= _pending.Events.Count;
                 }
                 if (!await SendAsync(_pending, cancel).ConfigureAwait(false))
                 {
@@ -429,26 +607,34 @@ public sealed class UsageReporter : IAsyncDisposable
     private Batch? NextBatch()
     {
         var body = new StringBuilder("{\"events\":[");
-        var count = 0;
+        var events = new List<Buffered>();
         lock (_gate)
         {
-            while (_events.First is { } first && count < _batchSize)
+            while (_events.First is { } first && events.Count < _batchSize)
             {
-                if (count > 0)
+                if (events.Count > 0)
                 {
                     body.Append(',');
                 }
-                body.Append(first.Value);
+                body.Append(first.Value.Json);
                 _events.RemoveFirst();
-                count++;
+                events.Add(first.Value);
             }
         }
-        if (count == 0)
+        if (events.Count == 0)
         {
             return null;
         }
         body.Append("]}");
-        return new Batch(Guid.NewGuid().ToString("D"), Encoding.UTF8.GetBytes(body.ToString()), count);
+        return new Batch(Guid.NewGuid().ToString("D"), Encoding.UTF8.GetBytes(body.ToString()), events);
+    }
+
+    private void Settle(IEnumerable<Buffered> events)
+    {
+        foreach (var one in events)
+        {
+            _standings.Settle(one.Caller, one.Cost);
+        }
     }
 
     /// <summary>Send one batch. True when it is done with: kept by keelie, or dropped.</summary>
@@ -469,7 +655,7 @@ public sealed class UsageReporter : IAsyncDisposable
         }
         catch (Exception error)
         {
-            Log.Warn(Category, "apiable.usage_not_sent events={Events} error={Error}", batch.Count, Log.ErrorName(error));
+            Log.Warn(Category, "apiable.usage_not_sent events={Events} error={Error}", batch.Events.Count, Log.ErrorName(error));
             return false;
         }
         using (response)
@@ -477,27 +663,39 @@ public sealed class UsageReporter : IAsyncDisposable
             var status = (int)response.StatusCode;
             if (response.IsSuccessStatusCode)
             {
-                Log.Debug(Category, "apiable.usage_sent events={Events}", batch.Count);
+                Log.Debug(Category, "apiable.usage_sent events={Events}", batch.Events.Count);
+                // First the events, then the answer, which has them taken off already.
+                Settle(batch.Events);
+                try
+                {
+                    await ReadStandingsAsync(response, null, cancel).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // keelie has the batch. Only its answer is lost, and the next one brings it.
+                }
                 return true;
             }
             if (status is 401 or 409 && ++batch.Refusals >= MaxRefusals)
             {
                 // keelie refuses the batch every time, such as for a revoked credential. Sent
                 // again, it would block every batch after it.
-                Log.Warn(Category, "apiable.usage_dropped events={Events} reason=refused status={Status}", batch.Count, status);
+                Log.Warn(Category, "apiable.usage_dropped events={Events} reason=refused status={Status}", batch.Events.Count, status);
+                Settle(batch.Events);
                 return true;
             }
             if (status is 401 or 408 or 409 or 429 || status >= 500)
             {
-                Log.Warn(Category, "apiable.usage_not_sent events={Events} status={Status}", batch.Count, status);
+                Log.Warn(Category, "apiable.usage_not_sent events={Events} status={Status}", batch.Events.Count, status);
                 return false;
             }
             Log.Warn(
                 Category,
                 "apiable.usage_dropped events={Events} status={Status} type={Type}",
-                batch.Count,
+                batch.Events.Count,
                 status,
                 await ProblemTypeAsync(response, cancel).ConfigureAwait(false));
+            Settle(batch.Events);
             return true;
         }
     }
@@ -589,7 +787,10 @@ public sealed class UsageReporter : IAsyncDisposable
         }
     }
 
-    private sealed record Batch(string Key, byte[] Body, int Count)
+    /// <summary>One event that waits: its JSON, and what it costs whom.</summary>
+    private sealed record Buffered(string Json, Caller Caller, decimal Cost);
+
+    private sealed record Batch(string Key, byte[] Body, IReadOnlyList<Buffered> Events)
     {
         /// <summary>How many times keelie answered it <c>401</c> or <c>409</c>.</summary>
         public int Refusals { get; set; }

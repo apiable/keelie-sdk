@@ -7,9 +7,12 @@ namespace Keelie\Middleware;
 use Keelie\Claims;
 use Keelie\Internal\PathForms;
 use Keelie\Internal\Responses;
+use Keelie\Log;
 use Keelie\ProtectedResourceMetadata;
+use Keelie\StopReason;
 use Keelie\TokenRejected;
 use Keelie\TokenVerifier;
+use Keelie\UsageReporter;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -22,6 +25,11 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Every guard refuses a token in the same way: 401, an empty body, and
  * `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`. The
  * answer is the same for every reason. The reason goes to your log only.
+ *
+ * A guard that has the process's {@see UsageReporter} also refuses a caller with
+ * nothing left to spend, before your app runs: 402, with the reason. Never 401, which
+ * makes a client fetch a new token and try again. A revoked credential gets the 401
+ * of a token that does not verify.
  *
  * Each guard also serves the RFC 9728 metadata at `$metadata->path`, with no token,
  * and refuses a request with no token with 401 and
@@ -51,10 +59,17 @@ abstract class Guard implements MiddlewareInterface
     private readonly string $challenge;
     private readonly string $refusal;
 
+    /**
+     * @param UsageReporter|null $stop the process's one usage reporter. Without it, the
+     *                                 guard refuses nobody for their credits.
+     * @param string|null $billingUrl your page where a Consumer buys credits. The refusal names it.
+     */
     public function __construct(
         private readonly TokenVerifier $verifier,
         protected readonly ProtectedResourceMetadata $metadata,
         protected readonly ResponseFactoryInterface $responses,
+        private readonly ?UsageReporter $stop = null,
+        private readonly ?string $billingUrl = null,
     ) {
         if ($verifier->audience !== $metadata->resource) {
             throw new \InvalidArgumentException(sprintf(
@@ -119,7 +134,15 @@ abstract class Guard implements MiddlewareInterface
             return Responses::make($this->responses, 401, ['WWW-Authenticate' => $this->refusal]);
         }
 
-        return $this->handle($claims, $request->withAttribute(self::CLAIMS_ATTRIBUTE, $claims), $handler);
+        $stopped = $this->stop?->stopped($claims);
+        if ($stopped !== null) {
+            Log::info("apiable.caller_stopped reason={$stopped->value} client_id={$claims->azp}");
+        }
+        if ($stopped === StopReason::CredentialRevoked) {
+            return Responses::make($this->responses, 401, ['WWW-Authenticate' => $this->refusal]);
+        }
+
+        return $this->handle($claims, $stopped, $request->withAttribute(self::CLAIMS_ATTRIBUTE, $claims), $handler);
     }
 
     /**
@@ -160,9 +183,20 @@ abstract class Guard implements MiddlewareInterface
         return array_values(array_unique($methods));
     }
 
-    /** Serve a request whose token verified. */
+    /**
+     * What the refusal of a stopped caller tells it, beside the detail.
+     *
+     * @return array<string, string>
+     */
+    protected function told(StopReason $reason): array
+    {
+        return ['reason' => $reason->value] + ($this->billingUrl === null ? [] : ['billing_url' => $this->billingUrl]);
+    }
+
+    /** Serve a request whose token verified. `$stopped` says why its caller may not spend. */
     abstract protected function handle(
         Claims $claims,
+        ?StopReason $stopped,
         ServerRequestInterface $request,
         RequestHandlerInterface $handler,
     ): ResponseInterface;

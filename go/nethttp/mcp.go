@@ -27,8 +27,9 @@ const (
 	parseError    = -32700
 	invalidReq    = -32600
 	invalidParams = -32602
-	// An application code: MCP keeps -32000 to -32099 for itself.
+	// Application codes: MCP keeps -32000 to -32099 for itself.
 	insufficientScope = -31001
+	paymentRequired   = -31002
 )
 
 // MCPGuardOptions are the options of [MCPGuard].
@@ -40,6 +41,9 @@ type MCPGuardOptions struct {
 	Tools map[string]string
 	// Reporter is the process's one usage reporter.
 	Reporter *keelie.UsageReporter
+	// BillingURL is your page where a Consumer buys credits. The refusal of a
+	// caller that has nothing left to spend names it. It may be "".
+	BillingURL string
 	// MaxBodyBytes is the largest body read. [MaxBodyBytes] when zero.
 	MaxBodyBytes int64
 }
@@ -89,6 +93,9 @@ type MCPGuardOptions struct {
 //     batches in 2025-06-18, so a 2025-03-26 client that batches is cut.
 //   - 400, -32602: a tools/call whose params.name is not a string.
 //   - 413, -32600: the body is larger than MaxBodyBytes.
+//   - 402, -31002: a tools/call of a caller that has nothing left to spend. data
+//     holds the reason, and your BillingURL when you gave one. Other methods
+//     pass.
 //   - 403, -31001, with WWW-Authenticate: Bearer error="insufficient_scope":
 //     the token does not carry the tool's scope. The answer does not name the
 //     scope, on purpose: an unmapped tool and an unscoped tool look the same,
@@ -117,7 +124,7 @@ func MCPGuard(opts MCPGuardOptions) (func(http.Handler) http.Handler, error) {
 	reporter := opts.Reporter
 	scopeRefusal := opts.Metadata.Challenge("insufficient_scope")
 
-	return guard(opts.Verifier, opts.Metadata, func(claims *keelie.Claims, w http.ResponseWriter, r *http.Request, next http.Handler) {
+	return guard(opts.Verifier, opts.Metadata, reporter, func(claims *keelie.Claims, stopped keelie.StopReason, w http.ResponseWriter, r *http.Request, next http.Handler) {
 		r = r.WithContext(WithClaims(r.Context(), claims))
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodDelete:
@@ -138,21 +145,21 @@ func MCPGuard(opts MCPGuardOptions) (func(http.Handler) http.Handler, error) {
 		}
 		if int64(len(body)) > maxBody {
 			w.Header().Set("Connection", "close")
-			rpcError(w, r, http.StatusRequestEntityTooLarge, "null", invalidReq, "Request body too large", "")
+			rpcError(w, r, http.StatusRequestEntityTooLarge, "null", invalidReq, "Request body too large", "", nil)
 			return
 		}
 
 		value, err := strictjson.Parse(body)
 		if errors.Is(err, strictjson.ErrDuplicateKey) {
-			rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "")
+			rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "", nil)
 			return
 		} else if err != nil {
-			rpcError(w, r, http.StatusBadRequest, "null", parseError, "Parse error", "")
+			rpcError(w, r, http.StatusBadRequest, "null", parseError, "Parse error", "", nil)
 			return
 		}
 		request, ok := value.(map[string]any)
 		if !ok || !exactMembers(request, messageMembers...) {
-			rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "")
+			rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "", nil)
 			return
 		}
 
@@ -160,21 +167,25 @@ func MCPGuard(opts MCPGuardOptions) (func(http.Handler) http.Handler, error) {
 		if request["method"] == toolsCall {
 			id, ok := requestID(request["id"])
 			if !ok {
-				rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "")
+				rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "", nil)
 				return
 			}
 			params, _ := request["params"].(map[string]any)
 			if !exactMembers(params, paramsMembers...) {
-				rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "")
+				rpcError(w, r, http.StatusBadRequest, "null", invalidReq, "Invalid Request", "", nil)
 				return
 			}
 			name, ok := params["name"].(string)
 			if !ok {
-				rpcError(w, r, http.StatusBadRequest, id, invalidParams, "Invalid params", "")
+				rpcError(w, r, http.StatusBadRequest, id, invalidParams, "Invalid params", "", nil)
 				return
 			}
 			if scopes.Check(claims, toolsCall, name) != nil {
-				rpcError(w, r, http.StatusForbidden, id, insufficientScope, "Insufficient scope", scopeRefusal)
+				rpcError(w, r, http.StatusForbidden, id, insufficientScope, "Insufficient scope", scopeRefusal, nil)
+				return
+			}
+			if stopped != "" {
+				rpcError(w, r, http.StatusPaymentRequired, id, paymentRequired, stopDetail[stopped], "", &told{stopped, opts.BillingURL})
 				return
 			}
 			tool = name
@@ -253,8 +264,9 @@ func requestID(id any) (string, bool) {
 	return "", false
 }
 
-// rpcError answers with a JSON-RPC error. id is the request's id as JSON.
-func rpcError(w http.ResponseWriter, r *http.Request, status int, id string, code int, message, challenge string) {
+// rpcError answers with a JSON-RPC error. id is the request's id as JSON. data
+// may be nil.
+func rpcError(w http.ResponseWriter, r *http.Request, status int, id string, code int, message, challenge string, data *told) {
 	logx.Info("apiable.mcp_refused", "status", status, "code", code)
 	var b bytes.Buffer
 	b.WriteString(`{"jsonrpc":"2.0","id":`)
@@ -263,6 +275,12 @@ func rpcError(w http.ResponseWriter, r *http.Request, status int, id string, cod
 	pyjson.Int(&b, code)
 	b.WriteString(`,"message":`)
 	pyjson.String(&b, message)
+	if data != nil {
+		// Marshal cannot fail: every member is a string.
+		written, _ := json.Marshal(data)
+		b.WriteString(`,"data":`)
+		b.Write(written)
+	}
 	b.WriteString(`}}`)
 	header := http.Header{"Content-Type": {"application/json"}}
 	if challenge != "" {

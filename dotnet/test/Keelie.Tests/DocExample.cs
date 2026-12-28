@@ -36,7 +36,7 @@ internal static class DocExample
         var builder = WebApplication.CreateBuilder(args);
         var app = builder.Build();
         KeelieLogging.LoggerFactory = app.Services.GetRequiredService<ILoggerFactory>();
-        app.UseKeelieTokenGuard(verifier, metadata);
+        app.UseKeelieTokenGuard(verifier, metadata, reporter);
 
         app.MapGet("/v1/orders/{orderId}", (string orderId, HttpContext http) =>
         {

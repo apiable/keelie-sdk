@@ -24,6 +24,13 @@
  * every repeat, in every process and in every language, and keelie keeps the
  * key in every month. A repeat burns nothing.
  *
+ * keelie answers each report with the credits its callers have left. The
+ * reporter counts them down as your app records use, and
+ * {@link UsageReporter.stopped} says why a call must be refused. The guards ask
+ * it for you when you give them the reporter. The reporter also asks keelie, in
+ * the background, about a caller it sees for the first time, and at each interval
+ * about the callers it refuses.
+ *
  * A report that fails never stops a request:
  *
  * - A network error, a `401`, `408`, `409`, `429` or a `5xx` keeps the batch.
@@ -50,10 +57,13 @@ import { randomUUID } from "node:crypto";
 
 import type { KeelieFetch } from "./credential.js";
 import { errorName, log } from "./log.js";
+import { Standings, millionths, type Caller, type StopReason } from "./standings.js";
+import type { Claims } from "./tokens.js";
 import { parseUuid, uuid5 } from "./uuid.js";
 
-/** The one place that names keelie's usage endpoint. */
+/** The one place that names keelie's usage endpoints. */
 export const USAGE_PATH = "/usage-events:report";
+export const STANDINGS_PATH = "/usage-standings:check";
 
 export type Unit = "request" | "tool_call" | "token" | "outcome";
 const UNITS: ReadonlySet<string> = new Set(["request", "tool_call", "token", "outcome"]);
@@ -80,6 +90,11 @@ export const BATCH_SIZE = 50;
 export const FLUSH_INTERVAL_SECONDS = 5;
 export const MAX_BUFFERED_EVENTS = 10_000;
 export const CLOSE_TIMEOUT_SECONDS = 10;
+// The most callers keelie takes in one check.
+const MAX_CHECKED_CALLERS = 1000;
+// A pause after a check that did not wait for the interval, so a process that
+// meets many new callers asks about them together.
+const CHECK_PAUSE_SECONDS = 0.25;
 
 // The answers that can change on a retry. Every other failure drops the batch.
 // A `401` is one: the credential mints a new token for the next try.
@@ -129,7 +144,7 @@ export interface UsageReporterOptions {
 }
 
 type EventBody = Record<string, string>;
-type Batch = { key: string; body: string; count: number; refused: number };
+type Batch = { key: string; body: string; events: EventBody[]; refused: number };
 
 /**
  * Collects usage events and sends them to keelie in batches, in the background.
@@ -137,7 +152,8 @@ type Batch = { key: string; body: string; count: number; refused: number };
  * `keelie` sends a request to keelie with the auth of a credential that may
  * report usage: use {@link sdkCredential}.
  *
- * Make one reporter for the process. The first `record()` starts its timer.
+ * Make one reporter for the process. The first `record()` or `stopped()` starts
+ * its timer.
  * Call {@link close} when the process shuts down, after the server has finished
  * its last request. The timer does not keep the process alive.
  */
@@ -159,8 +175,22 @@ export class UsageReporter {
   #abandoned = false;
   #timer: NodeJS.Timeout | null = null;
   #flushing: Promise<boolean> | null = null;
-  // While a batch waits to be sent again, a full buffer does not hurry it.
-  #retrying = false;
+  readonly #standings = new Standings();
+  // When the interval ends. `null` until the timer first starts.
+  #due: number | null = null;
+  // A round of the background work is on its way. It sets the timer at its end.
+  #busy = false;
+  // There is work that must not wait for the interval, and it may start from here on.
+  #woken = false;
+  #pausedUntil = 0;
+  // Whether that work is the buffer: it must be sent before the interval ends.
+  #hurry = false;
+  // After a failure of keelie or the network, nothing is sent before the next
+  // interval, whatever fills the buffer. Then the same batch goes again.
+  #sent = true;
+  // The same for the checks. A keelie that answers no check still gets the full
+  // batches. An outage writes one log line, and not one for each check.
+  #answered = true;
 
   constructor(keelie: KeelieFetch, options: UsageReporterOptions = {}) {
     const batchSize = options.batchSize ?? BATCH_SIZE;
@@ -215,17 +245,45 @@ export class UsageReporter {
     if (event === null) return;
     if (this.#events.length >= this.#max) {
       // The oldest event goes to take this one.
-      this.#events.shift();
+      this.#settle(this.#events.splice(0, 1));
       this.#dropped += 1;
     }
     this.#events.push(event);
-    if (this.#timer === null) this.#schedule(this.#interval);
-    if (this.#events.length >= this.#batchSize && !this.#retrying) this.#wake();
+    const empty = this.#standings.spend(callerOf(event), costOf(event), seconds());
+    // With `empty` the last credits are gone: tell keelie now, so a top-up can
+    // start and other processes hear of it.
+    const now = empty || this.#events.length >= this.#batchSize;
+    if (now) this.#hurry = true;
+    this.#arm(now);
   }
 
-  /** Start the timer. `record()` starts it too; this is for a process that wants it running first. */
+  /**
+   * Why the call of this token must be refused, or `null`. It makes no network
+   * call and never throws.
+   *
+   * - `credits`: the balance is used up.
+   * - `spend_limit`: the spend limit of this month is reached.
+   * - `subscription_inactive`: the subscription is canceled, suspended or not paid.
+   * - `credential_revoked`: the credential is revoked.
+   *
+   * Ask it at the start of a call, after the token verified. `tokenGuard` and
+   * `mcpGuard` do so when they have the reporter. A caller this process has not
+   * seen passes, and the reporter asks keelie about it at once.
+   */
+  stopped(claims: Claims): StopReason | null {
+    if (this.#closed || !nameOk(claims.azp)) return null;
+    const caller = { clientId: claims.azp, consumerId: claims.consumerId ?? null };
+    const { reason, askNow } = this.#standings.stopped(caller, seconds());
+    this.#arm(askNow);
+    return reason;
+  }
+
+  /**
+   * Start the timer. `record()` and `stopped()` start it too; this is for a
+   * process that wants it running first.
+   */
   start(): void {
-    if (!this.#closed && this.#timer === null) this.#schedule(this.#interval);
+    this.#arm(false);
   }
 
   /**
@@ -262,16 +320,16 @@ export class UsageReporter {
     this.#shutDown = true;
     const flushing = this.#flushing;
     // The batch on its way is not lost yet. Everything else is.
-    const onItsWay = flushing === null ? 0 : (this.#pending?.count ?? 0);
+    const onItsWay = flushing === null ? 0 : (this.#pending?.events.length ?? 0);
     const lost =
-      this.#events.length + (flushing === null ? (this.#pending?.count ?? 0) : 0) + this.#late;
+      this.#events.length + (flushing === null ? (this.#pending?.events.length ?? 0) : 0) + this.#late;
     this.#late = 0;
     if (flushing !== null) {
       this.#abandoned = true;
       if (onItsWay) log.warn(`apiable.usage_unconfirmed events=${onItsWay} reason=closed`);
       void flushing.then(() => {
         if (this.#pending !== null) {
-          log.warn(`apiable.usage_dropped events=${this.#pending.count} reason=closed`);
+          log.warn(`apiable.usage_dropped events=${this.#pending.events.length} reason=closed`);
         }
       });
     }
@@ -291,28 +349,90 @@ export class UsageReporter {
     }
   }
 
-  #schedule(seconds: number): void {
+  /** Make sure the timer runs, and with `now`, that it does not wait for the interval. */
+  #arm(now: boolean): void {
     if (this.#closed) return;
+    if (now) this.#woken = true;
+    // The round on its way sets the timer. Otherwise only `now` can move it.
+    if (this.#busy || (this.#timer !== null && !now)) return;
+    this.#due ??= seconds() + this.#interval;
+    const at =
+      this.#woken && this.#sent ? Math.min(this.#due, this.#pausedUntil) : this.#due;
     if (this.#timer !== null) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => this.#tick(), seconds * 1000);
+    this.#timer = setTimeout(() => void this.#round(), Math.max(at - seconds(), 0) * 1000);
     this.#timer.unref();
   }
 
-  #wake(): void {
-    if (this.#flushing === null) this.#schedule(0);
+  /** One round of the background work: send the buffer, then ask about callers. */
+  async #round(): Promise<void> {
+    this.#timer = null;
+    this.#busy = true;
+    this.#woken = false;
+    // A timer can fire a little early.
+    const atInterval = seconds() >= this.#due! - 0.001;
+    let asked = 0;
+    try {
+      if (atInterval || this.#hurry) {
+        this.#hurry = false;
+        this.#sent = await this.#startFlush();
+      }
+      // The answers of a flush bring the standing of the callers in it. Ask for the rest.
+      if (this.#sent && !this.#closed && (atInterval || this.#answered)) {
+        asked = await this.#check(atInterval);
+      }
+    } catch (error) {
+      // The reporter must outlive any failure.
+      log.warn(`apiable.usage_flush_failed error=${errorName(error)}`);
+      this.#sent = false;
+    } finally {
+      const now = seconds();
+      if (atInterval || !this.#sent) this.#due = now + this.#interval;
+      else if (asked > 0) this.#pausedUntil = now + CHECK_PAUSE_SECONDS;
+      this.#busy = false;
+      this.#arm(false);
+    }
   }
 
-  #tick(): void {
-    this.#timer = null;
-    if (this.#flushing !== null) return;
-    void this.#startFlush().then((done) => {
-      // keelie or the network failed: wait one interval, whatever fills the
-      // buffer, then send the same batch again.
-      this.#retrying = !done;
-      if (!done || this.#events.length > 0 || this.#pending !== null) {
-        this.#schedule(done && this.#events.length >= this.#batchSize ? 0 : this.#interval);
+  /**
+   * Ask keelie what the callers in question may still spend. Returns how many
+   * there were. If keelie does not answer, they stay in question.
+   */
+  async #check(stopped: boolean): Promise<number> {
+    const callers = this.#standings.toAsk(seconds(), stopped);
+    if (callers.length === 0) this.#answered = true;
+    for (let start = 0; start < callers.length; start += MAX_CHECKED_CALLERS) {
+      const some = callers.slice(start, start + MAX_CHECKED_CALLERS);
+      const body = JSON.stringify({
+        callers: some.map(({ clientId, consumerId }) =>
+          consumerId === null ? { client_id: clientId } : { client_id: clientId, consumer_id: consumerId },
+        ),
+      });
+      let failure: string | null = null;
+      let answer: unknown = null;
+      try {
+        const response = await this.#keelie(STANDINGS_PATH, {
+          method: "POST",
+          body,
+          headers: { "Content-Type": "application/json" },
+        });
+        if (response.ok) {
+          answer = await json(response);
+        } else {
+          failure = `status=${response.status}`;
+          await response.body?.cancel();
+        }
+      } catch (error) {
+        failure ??= `error=${errorName(error)}`;
       }
-    });
+      if (failure !== null) {
+        if (this.#answered) log.warn(`apiable.standings_not_read callers=${some.length} ${failure}`);
+        this.#answered = false;
+        return callers.length;
+      }
+      this.#answered = true;
+      this.#standings.read(answer, seconds(), some);
+    }
+    return callers.length;
   }
 
   /** Start a flush, the only one on its way. Its promise never rejects. */
@@ -331,13 +451,23 @@ export class UsageReporter {
     return flushing;
   }
 
-  /** Send every batch in the buffer. False if a batch must be sent again later. */
+  /**
+   * Send what is in the buffer now. False if a batch must be sent again later.
+   *
+   * Events that come in while it sends wait for the next flush. Otherwise a busy
+   * process would send without end, a few events at a time, and never check its
+   * callers.
+   */
   async #flush(): Promise<boolean> {
+    let waiting = this.#events.length;
     try {
-      while (this.#pending !== null || this.#events.length > 0) {
+      while (this.#pending !== null || waiting > 0) {
         // close() gave up: it counted what is left as lost, so send no more.
         if (this.#abandoned) return false;
-        if (this.#pending === null) this.#pending = this.#nextBatch();
+        if (this.#pending === null) {
+          this.#pending = this.#nextBatch();
+          waiting -= this.#pending.events.length;
+        }
         if (!(await this.#send(this.#pending))) return false;
         this.#pending = null;
       }
@@ -349,12 +479,17 @@ export class UsageReporter {
 
   #nextBatch(): Batch {
     const events = this.#events.splice(0, this.#batchSize);
-    return { key: randomUUID(), body: JSON.stringify({ events }), count: events.length, refused: 0 };
+    return { key: randomUUID(), body: JSON.stringify({ events }), events, refused: 0 };
+  }
+
+  #settle(events: readonly EventBody[]): void {
+    for (const event of events) this.#standings.settle(callerOf(event), costOf(event));
   }
 
   /** Send one batch. True when it is done with: kept by keelie, or dropped. */
   async #send(batch: Batch): Promise<boolean> {
-    const { key, body, count } = batch;
+    const { key, body, events } = batch;
+    const count = events.length;
     let response: Response;
     try {
       response = await this.#keelie(USAGE_PATH, {
@@ -368,8 +503,11 @@ export class UsageReporter {
     }
     const status = response.status;
     if (response.ok) {
-      await response.body?.cancel();
       log.debug(`apiable.usage_sent events=${count}`);
+      const answer = await json(response);
+      // First the events, then the answer, which has them taken off already.
+      this.#settle(events);
+      this.#standings.read(answer, seconds());
       return true;
     }
     if (REFUSED_STATUSES.has(status)) {
@@ -377,6 +515,7 @@ export class UsageReporter {
       if (batch.refused >= MAX_REFUSED_SENDS) {
         await response.body?.cancel();
         log.warn(`apiable.usage_dropped events=${count} reason=refused status=${status}`);
+        this.#settle(events);
         return true;
       }
     }
@@ -388,6 +527,7 @@ export class UsageReporter {
     log.warn(
       `apiable.usage_dropped events=${count} status=${status} type=${await problemType(response)}`,
     );
+    this.#settle(events);
     return true;
   }
 
@@ -396,6 +536,28 @@ export class UsageReporter {
       log.warn(`apiable.usage_dropped events=${this.#dropped} reason=buffer_full`);
       this.#dropped = 0;
     }
+  }
+}
+
+/** A clock that only goes forward, in seconds. */
+function seconds(): number {
+  return performance.now() / 1000;
+}
+
+function callerOf(event: EventBody): Caller {
+  return { clientId: event["client_id"]!, consumerId: event["consumer_id"] ?? null };
+}
+
+function costOf(event: EventBody): bigint {
+  return millionths(event["credits"] ?? "0");
+}
+
+/** The answer's body, or `null` when it is not JSON or does not arrive. */
+async function json(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return null;
   }
 }
 
@@ -499,12 +661,7 @@ export function formatAmount(value: unknown, positive: boolean): string | null {
 
 /** The last segment of the problem's `type`, such as `usage-out-of-range`. */
 async function problemType(response: Response): Promise<string> {
-  let problem: unknown;
-  try {
-    problem = await response.json();
-  } catch {
-    return "unknown";
-  }
+  const problem = await json(response);
   const kind =
     problem !== null && typeof problem === "object" && !Array.isArray(problem)
       ? (problem as Record<string, unknown>)["type"]

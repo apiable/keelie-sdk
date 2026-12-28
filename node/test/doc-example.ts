@@ -29,7 +29,7 @@ const scopes = new ScopeMap({ "GET /v1/orders/:orderId": "orders:read" });
 const reporter = new UsageReporter(keelie);
 
 const app = express();
-app.use(tokenGuard({ verifier, metadata }));
+app.use(tokenGuard({ verifier, metadata, reporter }));
 
 app.get("/v1/orders/:orderId", scopeGuard(scopes, metadata), (req, res) => {
   const claims = req.keelieClaims!;

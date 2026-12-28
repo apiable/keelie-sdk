@@ -6,6 +6,11 @@
  * `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`. The
  * answer is the same for every reason. The reason goes to your log only.
  *
+ * A guard that has the process's `UsageReporter` also refuses a caller with
+ * nothing left to spend, before your app runs: `402`, with the reason. Never
+ * `401`, which makes a client fetch a new token and try again. A revoked
+ * credential gets the `401` of a token that does not verify.
+ *
  * - {@link tokenGuard}, for a REST API. It checks the token and puts the claims
  *   on `req.keelieClaims`.
  * - {@link scopeGuard}, on each route of a REST API. It checks the scope of the
@@ -36,6 +41,7 @@ import { CATALOG_MEDIA_TYPES, bearerToken, type ProtectedResourceMetadata } from
 import { DuplicateKey, TooDeep, parseStrictJson } from "../json.js";
 import { log } from "../log.js";
 import { InsufficientScope, ScopeMap } from "../scopes.js";
+import type { StopReason } from "../standings.js";
 import { TokenRejected, type Claims, type TokenVerifier } from "../tokens.js";
 import type { UsageReporter } from "../usage.js";
 
@@ -52,14 +58,33 @@ declare global {
 export interface GuardOptions {
   verifier: TokenVerifier;
   metadata: ProtectedResourceMetadata;
+  /**
+   * The process's one usage reporter. With it, the guard refuses a caller that
+   * has nothing left to spend.
+   */
+  reporter?: UsageReporter;
+  /** Your page where a Consumer buys credits. The refusal names it. */
+  billingUrl?: string;
 }
+
+// What a refused caller reads. It names no number: the Consumer sees those at the Provider.
+const STOP_DETAIL: Readonly<Record<StopReason, string>> = {
+  credits: "There are no credits left. Buy credits, then try again.",
+  spend_limit:
+    "The usage limit of this month is reached. Raise the limit, or wait for the next month.",
+  subscription_inactive: "The subscription is not active.",
+  credential_revoked: "The credential is revoked.",
+};
 
 /**
  * The REST adapter: checks the token, and gives the claims to your routes.
  *
  * ```ts
- * app.use(tokenGuard({ verifier, metadata }));
+ * app.use(tokenGuard({ verifier, metadata, reporter }));
  * ```
+ *
+ * With `reporter`, a caller that has nothing left to spend gets `402`, on every
+ * route: middleware cannot see which of them are free.
  *
  * A route reads the claims as `req.keelieClaims`.
  *
@@ -69,7 +94,18 @@ export interface GuardOptions {
  * without either is authenticated, but it has no scope check.
  */
 export function tokenGuard(options: GuardOptions): RequestHandler {
-  return guard(options, (claims, req, _res, next) => {
+  return guard(options, (claims, stopped, req, res, next) => {
+    if (stopped !== null) {
+      const problem = {
+        title: "Payment required",
+        status: 402,
+        detail: STOP_DETAIL[stopped],
+        ...told(stopped, options.billingUrl),
+      };
+      const headers = { "Content-Type": "application/problem+json", "Cache-Control": "no-store" };
+      respond(res, 402, headers, JSON.stringify(problem));
+      return;
+    }
     req.keelieClaims = claims;
     next();
   });
@@ -250,8 +286,9 @@ const PASS_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "DELETE"]);
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
 const INVALID_PARAMS = -32602;
-// An application code: MCP keeps -32000 to -32099 for itself.
+// Application codes: MCP keeps -32000 to -32099 for itself.
 const INSUFFICIENT_SCOPE = -31001;
+const PAYMENT_REQUIRED = -31002;
 
 export interface McpGuardOptions extends GuardOptions {
   /** Each tool name and the one scope it requires, such as `{ get_order: "orders:read" }`. */
@@ -295,6 +332,9 @@ export interface McpGuardOptions extends GuardOptions {
  *   removed batches in 2025-06-18, so a 2025-03-26 client that batches is cut.
  * - `400`, `-32602`: a `tools/call` whose `params.name` is not a string.
  * - `413`, `-32600`: the body is larger than `maxBodyBytes`.
+ * - `402`, `-31002`: a `tools/call` of a caller that has nothing left to spend.
+ *   `data` holds the `reason`, and your `billingUrl` when you gave one. Other
+ *   methods pass.
  * - `403`, `-31001`, with `WWW-Authenticate: Bearer error="insufficient_scope"`:
  *   the token does not carry the tool's scope. The answer does not name the
  *   scope, on purpose: an unmapped tool and an unscoped tool look the same, so
@@ -316,7 +356,7 @@ export function mcpGuard(options: McpGuardOptions): RequestHandler {
   );
   const scopeRefusal = metadata.challenge("insufficient_scope");
 
-  return guard(options, async (claims, req, res, next) => {
+  return guard(options, async (claims, stopped, req, res, next) => {
     req.keelieClaims = claims;
     if (PASS_METHODS.has(req.method)) {
       next();
@@ -380,7 +420,13 @@ export function mcpGuard(options: McpGuardOptions): RequestHandler {
       } catch (error) {
         if (!(error instanceof InsufficientScope)) throw error;
         jsonRpcError(res, 403, id, INSUFFICIENT_SCOPE, "Insufficient scope", {
-          "WWW-Authenticate": scopeRefusal,
+          headers: { "WWW-Authenticate": scopeRefusal },
+        });
+        return;
+      }
+      if (stopped !== null) {
+        jsonRpcError(res, 402, id, PAYMENT_REQUIRED, STOP_DETAIL[stopped], {
+          data: told(stopped, options.billingUrl),
         });
         return;
       }
@@ -424,7 +470,19 @@ export function aiCatalog(catalog: AiCatalog): RequestHandler {
   };
 }
 
-type Handle = (claims: Claims, req: Request, res: Response, next: NextFunction) => void | Promise<void>;
+/** Serves a request whose token verified. `stopped` says why its caller may not spend. */
+type Handle = (
+  claims: Claims,
+  stopped: StopReason | null,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => void | Promise<void>;
+
+/** What the refusal of a stopped caller tells it, beside the detail. */
+function told(reason: StopReason, billingUrl: string | undefined): Record<string, string> {
+  return billingUrl === undefined ? { reason } : { reason, billing_url: billingUrl };
+}
 
 /**
  * The part every adapter shares. An adapter adds only what it does with the claims.
@@ -439,7 +497,7 @@ type Handle = (claims: Claims, req: Request, res: Response, next: NextFunction) 
  * `authorizationServer`. An agent gets its token from the issuer the metadata
  * names, and the verifier refuses a token of any other issuer.
  */
-function guard({ verifier, metadata }: GuardOptions, handle: Handle): RequestHandler {
+function guard({ verifier, metadata, reporter }: GuardOptions, handle: Handle): RequestHandler {
   if (verifier.audience !== metadata.resource) {
     throw new TypeError(
       `the verifier's audience ${JSON.stringify(verifier.audience)} is not the resource ` +
@@ -472,7 +530,17 @@ function guard({ verifier, metadata }: GuardOptions, handle: Handle): RequestHan
       return;
     }
     verifier.verify(token).then(
-      async (claims) => handle(claims, req, res, next),
+      async (claims) => {
+        const stopped = reporter?.stopped(claims) ?? null;
+        if (stopped !== null) {
+          log.info(`apiable.caller_stopped reason=${stopped} client_id=${claims.azp}`);
+        }
+        if (stopped === "credential_revoked") {
+          respond(res, 401, { "WWW-Authenticate": refusal });
+          return;
+        }
+        await handle(claims, stopped, req, res, next);
+      },
       (error: unknown) => {
         if (!(error instanceof TokenRejected)) throw error;
         respond(res, 401, { "WWW-Authenticate": refusal });
@@ -591,10 +659,11 @@ function jsonRpcError(
   id: unknown,
   code: number,
   message: string,
-  headers: Record<string, string> = {},
+  { headers = {}, data }: { headers?: Record<string, string>; data?: Record<string, string> } = {},
 ): void {
   log.info(`apiable.mcp_refused status=${status} code=${code}`);
-  const body = JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+  // JSON leaves out a `data` that is undefined.
+  const body = JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code, message, data } });
   respond(res, status, { ...headers, "Content-Type": "application/json" }, body);
 }
 
