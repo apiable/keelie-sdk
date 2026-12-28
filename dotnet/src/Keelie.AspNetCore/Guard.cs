@@ -13,6 +13,12 @@ namespace Keelie.AspNetCore;
 /// <c>WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."</c>. The answer is the
 /// same for every reason. The reason goes to your log only.
 /// <para>
+/// With the process's <see cref="UsageReporter"/>, it also refuses a caller with nothing left to
+/// spend, before your endpoint runs: <c>402</c>, with the reason. Never <c>401</c>, which makes a
+/// client fetch a new token and try again. A revoked credential gets the <c>401</c> of a token that
+/// does not verify.
+/// </para>
+/// <para>
 /// It also serves the RFC 9728 metadata at <c>metadata.Path</c>, with no token, and refuses a
 /// request with no token with <c>401</c> and <c>WWW-Authenticate: Bearer resource_metadata="..."</c>,
 /// so an agent can find your issuer. Paths outside <c>resource</c> and a CORS preflight pass
@@ -32,7 +38,11 @@ namespace Keelie.AspNetCore;
 internal sealed class Guard
 {
     private readonly TokenVerifier _verifier;
+    private const string Category = "Keelie.AspNetCore.Guard";
+
     private readonly ProtectedResourceMetadata _metadata;
+    private readonly UsageReporter? _reporter;
+    private readonly string? _billingUrl;
     private readonly string _challenge;
     private readonly string _refusal;
     private readonly byte[] _document;
@@ -42,7 +52,7 @@ internal sealed class Guard
     // UseHttpMethodOverride. A request that carries one is never taken for a preflight.
     private static readonly string[] MethodOverrideHeaders = ["X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"];
 
-    internal Guard(TokenVerifier verifier, ProtectedResourceMetadata metadata)
+    internal Guard(TokenVerifier verifier, ProtectedResourceMetadata metadata, UsageReporter? reporter = null, string? billingUrl = null)
     {
         ArgumentNullException.ThrowIfNull(verifier);
         ArgumentNullException.ThrowIfNull(metadata);
@@ -62,6 +72,8 @@ internal sealed class Guard
         }
         _verifier = verifier;
         _metadata = metadata;
+        _reporter = reporter;
+        _billingUrl = billingUrl;
         _challenge = metadata.Challenge();
         _refusal = metadata.Challenge("invalid_token");
         _document = Encoding.UTF8.GetBytes(metadata.Document);
@@ -72,10 +84,11 @@ internal sealed class Guard
 
     /// <summary>
     /// Answers the metadata and a missing or refused token itself. Calls <paramref name="handle"/>
-    /// with the claims of a token that verified, and <paramref name="next"/> for a request it does
+    /// with the claims of a token that verified and why its caller may not spend, if it may not, and
+    /// <paramref name="next"/> for a request it does
     /// not guard.
     /// </summary>
-    internal async Task InvokeAsync(HttpContext context, RequestDelegate next, Func<Claims, HttpContext, Task> handle)
+    internal async Task InvokeAsync(HttpContext context, RequestDelegate next, Func<Claims, StopReason?, HttpContext, Task> handle)
     {
         var request = context.Request;
         var path = FullPath(request);
@@ -108,8 +121,65 @@ internal sealed class Guard
             return;
         }
         context.Features.Set(new KeelieClaimsFeature(claims));
-        await handle(claims, context).ConfigureAwait(false);
+        var stopped = _reporter?.Stopped(claims);
+        if (stopped is { } reason)
+        {
+            Log.Info(Category, "apiable.caller_stopped reason={Reason} client_id={ClientId}", Code(reason), claims.Azp);
+        }
+        if (stopped == StopReason.CredentialRevoked)
+        {
+            await Respond(context, StatusCodes.Status401Unauthorized, [new("WWW-Authenticate", _refusal)]).ConfigureAwait(false);
+            return;
+        }
+        await handle(claims, stopped, context).ConfigureAwait(false);
     }
+
+    /// <summary>The refusal of a REST API to a caller that has nothing left to spend.</summary>
+    internal Task RefuseAsync(HttpContext context, StopReason reason)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("title", "Payment required");
+            writer.WriteNumber("status", StatusCodes.Status402PaymentRequired);
+            writer.WriteString("detail", Detail(reason));
+            WriteStop(writer, reason);
+            writer.WriteEndObject();
+        }
+        return Respond(
+            context,
+            StatusCodes.Status402PaymentRequired,
+            [new("Content-Type", "application/problem+json"), new("Cache-Control", "no-store")],
+            stream.ToArray());
+    }
+
+    /// <summary>What the refusal of a stopped caller tells it, beside the detail.</summary>
+    internal void WriteStop(Utf8JsonWriter writer, StopReason reason)
+    {
+        writer.WriteString("reason", Code(reason));
+        if (_billingUrl is not null)
+        {
+            writer.WriteString("billing_url", _billingUrl);
+        }
+    }
+
+    /// <summary>What a refused caller reads. It names no number: the Consumer sees those at the Provider.</summary>
+    internal static string Detail(StopReason reason) => reason switch
+    {
+        StopReason.Credits => "There are no credits left. Buy credits, then try again.",
+        StopReason.SpendLimit => "The usage limit of this month is reached. Raise the limit, or wait for the next month.",
+        StopReason.SubscriptionInactive => "The subscription is not active.",
+        _ => "The credential is revoked.",
+    };
+
+    private static string Code(StopReason reason) => reason switch
+    {
+        StopReason.Credits => "credits",
+        StopReason.SpendLimit => "spend_limit",
+        StopReason.SubscriptionInactive => "subscription_inactive",
+        _ => "credential_revoked",
+    };
 
     /// <summary>The claims of the request's Bearer token, or <see cref="TokenRejected"/>.</summary>
     internal static Task<Claims> AuthenticateAsync(TokenVerifier verifier, string token) => verifier.VerifyAsync(token);

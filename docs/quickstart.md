@@ -263,7 +263,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(TokenGuard, verifier=verifier, metadata=metadata)
+app.add_middleware(TokenGuard, verifier=verifier, metadata=metadata, reporter=reporter)
 
 
 @app.exception_handler(InsufficientScope)
@@ -285,7 +285,9 @@ async def read_order(order_id: str, request: Request) -> dict[str, str]:
 What each line does:
 
 - `TokenGuard` checks the token of every request under your address. It refuses a missing or bad
-  token with `401`, before your route runs.
+  token with `401`, before your route runs. With `reporter`, it also refuses a Consumer who has no
+  credits left, or who reached their usage limit, with `402`. See
+  [the stop](python.md#stop-a-caller-that-has-nothing-left-to-spend).
 - `scopes.check` refuses a token that does not carry the scope of the route. The exception handler
   answers `InsufficientScope` with `403`.
 - `reporter.record` puts one usage event in memory and returns at once. A background task sends

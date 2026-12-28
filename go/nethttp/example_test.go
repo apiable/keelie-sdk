@@ -50,7 +50,7 @@ func Example_getStarted() {
 	check(err)
 	reporter, err := keelie.NewUsageReporter(client, nil)
 	check(err)
-	guard, err := nethttp.TokenGuard(verifier, metadata)
+	guard, err := nethttp.TokenGuard(verifier, metadata, nethttp.WithStop(reporter, ""))
 	check(err)
 	scope := nethttp.ScopeGuard(scopes, metadata)
 

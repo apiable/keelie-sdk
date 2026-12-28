@@ -84,7 +84,7 @@ func main() {
 	check(err)
 	reporter, err := keelie.NewUsageReporter(client, nil)
 	check(err)
-	guard, err := nethttp.TokenGuard(verifier, metadata)
+	guard, err := nethttp.TokenGuard(verifier, metadata, nethttp.WithStop(reporter, ""))
 	check(err)
 	scope := nethttp.ScopeGuard(scopes, metadata)
 
@@ -122,7 +122,8 @@ What each line does:
 
 - `TokenGuard` checks the token of every request under your address, except a CORS preflight. It
   refuses a missing or bad token with `401`, before your route runs, and puts the claims in the
-  request's context.
+  request's context. With `WithStop`, it also refuses a Consumer who has nothing left to spend, with
+  `402`. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend).
 - `ScopeGuard` refuses a token that does not carry the scope of the route, with `403`.
 - `reporter.Record` puts one usage event in memory and returns at once. A goroutine sends the
   events to keelie every 5 seconds. `Credits` is what the call costs the Consumer. `ConsumerID`
@@ -148,6 +149,7 @@ is safe for concurrent use.
 | Tell an agent where to get a token (RFC 9728) | `ProtectedResourceMetadata`, served by each guard |
 | Serve your AI Catalog | `AICatalog`, and `nethttp.AICatalog` |
 | Report usage, and charge an outcome once | `UsageReporter` |
+| Stop a caller that has nothing left to spend | `UsageReporter` and the guards. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Talk to keelie with your SDK credential | `NewSDKCredential` |
 
 The package `keelie` has no framework in it. The middleware is in `keelie/nethttp`. Another server
@@ -273,16 +275,19 @@ matches only itself, and a route matches only itself. Answer it with `403`.
 ## `nethttp.TokenGuard`
 
 ```go
-guard, err := nethttp.TokenGuard(verifier, metadata)
+guard, err := nethttp.TokenGuard(verifier, metadata, nethttp.WithStop(reporter, billingURL))
 http.ListenAndServe(":3000", guard(mux))
 ```
+
+`WithStop` is optional. `billingURL` is your page where a Consumer buys credits, or `""`.
 
 | Request | Answer |
 |---|---|
 | `GET` or `HEAD` of the metadata address | `200`, the metadata. No token is needed. |
 | No Bearer token | `401`, `WWW-Authenticate: Bearer resource_metadata="..."` |
 | A token that does not verify | `401`, `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`, an empty body. The same answer for every reason. |
-| A token that verifies | Your handler runs. `nethttp.ClaimsFrom(r)` gives the claims. |
+| A caller that has nothing left to spend, with `WithStop` | `402`, with the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
+| Any other token that verifies | Your handler runs. `nethttp.ClaimsFrom(r)` gives the claims. |
 | A path outside your address | Your handler, untouched, with no claims. |
 | A CORS preflight (see below) | Your handler, untouched, with no claims. |
 | Any other `OPTIONS` request | The same as any other method: a token is needed. |
@@ -370,6 +375,7 @@ guard, err := nethttp.MCPGuard(nethttp.MCPGuardOptions{
 	Tools:    map[string]string{"classify": "classify:run"},
 	Reporter: reporter,
 	// MaxBodyBytes: 4 << 20, the default
+	// BillingURL: your page where a Consumer buys credits
 })
 mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(getServer, nil))
 http.ListenAndServe(":3000", guard(mux))
@@ -380,6 +386,7 @@ http.ListenAndServe(":3000", guard(mux))
 | `Tools` | Each tool name and the one scope it requires. A tool that is not here is refused. |
 | `Reporter` | The process's one `UsageReporter`. |
 | `MaxBodyBytes` | The largest body it reads. 4 MiB. |
+| `BillingURL` | Your page where a Consumer buys credits. Optional. |
 
 Give the MCP endpoint itself as the `resource` of the metadata, such as
 `https://api.example.com/mcp`. Wrap the whole mux, not only the `/mcp` route: the guard serves the
@@ -397,6 +404,7 @@ It answers as the Python `McpGuard` does:
 |---|---|
 | A `tools/call` whose tool's scope the token carries | Your server. One `tool_call` event is recorded when your server starts a `2xx` response. |
 | A `tools/call` whose tool's scope the token lacks, or that is not mapped | `403`, JSON-RPC `-31001`, `WWW-Authenticate: Bearer error="insufficient_scope"`. The answer does not name the scope. |
+| A `tools/call` of a caller that has nothing left to spend | `402`, JSON-RPC `-31002`. `data` holds the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Any other JSON-RPC method | Your server, with no scope check. |
 | A body that is not UTF-8 JSON, or is nested too deeply | `400`, `-32700` |
 | A batch (an array), a body that is not an object, a key given twice, or a `tools/call` with no `id` | `400`, `-32600` |
@@ -472,8 +480,8 @@ type UsageReporterOptions struct {
 }
 ```
 
-Make one reporter for the process. The first `Record` starts its goroutine; `Start()` starts it
-sooner.
+Make one reporter for the process. The first `Record` or `Stopped` starts its goroutine; `Start()`
+starts it sooner.
 
 ### `reporter.Record(e keelie.Event)`
 
@@ -513,6 +521,32 @@ after one interval with the same `Idempotency-Key` and the same body. A batch th
 with `401` or `409` is sent `keelie.MaxRefusedSends` times in all, 5 times. Then the SDK drops it,
 with `apiable.usage_dropped reason=refused` and the count of its events. Any other answer that is
 not `2xx` drops the batch at once, with a log line. When the buffer is full, the oldest event goes.
+
+## Stop a caller that has nothing left to spend
+
+A Consumer can use all their credits, or reach the usage limit of the month, long before their token
+expires. Give your guard the reporter, and pass `Credits` to `Record`. The guard then answers `402`
+with the reason, and your route does not run. After a top-up, a higher limit or a new month, the
+calls work again within seconds.
+
+```go
+guard, err := nethttp.TokenGuard(verifier, metadata,
+	nethttp.WithStop(reporter, "https://portal.example.com/billing"))
+```
+
+The SDK never asks keelie while a request waits. So the first calls of a new caller pass, and calls
+that run at the same time can go below zero. The [Python
+reference](python.md#stop-a-caller-that-has-nothing-left-to-spend) lists the answers, the reasons
+and these limits. They are the same here.
+
+### `reporter.Stopped(claims *keelie.Claims) keelie.StopReason`
+
+Why the call of this token must be refused, or `""`. It makes no network call and never fails. The
+guards call it for you. Call it yourself when you verify tokens in your own code, or to keep your
+free routes open: leave the reporter out of the guard, and check it in the routes that cost credits.
+
+A `StopReason` is `StopCredits`, `StopSpendLimit`, `StopSubscriptionInactive` or
+`StopCredentialRevoked`.
 
 ## `NewSDKCredential`
 
@@ -571,13 +605,16 @@ keelie.SetLogger(slog.Default())
 | `apiable.keys_not_refreshed` | WARN | A fetch failed, or found no usable key (`error=no_keys`). The keys in hand go on verifying. |
 | `apiable.key_skipped` | WARN | The SDK could not load one key of the set, or it is under 2048 bits. The rest of the set loads. |
 | `apiable.mcp_refused` | INFO | `MCPGuard` refused a request. |
+| `apiable.caller_stopped` | INFO | A guard refused a caller that has nothing left to spend. |
+| `apiable.standings_not_read` | WARN | keelie did not say what callers have left. The SDK stops nobody new until it answers. One line for each outage. |
 | `apiable.usage_event_invalid` | WARN | `Record` left out an event that keelie would refuse. |
 | `apiable.usage_sent` | DEBUG | A batch was sent. |
 | `apiable.usage_not_sent` | WARN | A batch failed and waits for a retry. |
 | `apiable.usage_dropped` | WARN | Events were lost: refused by keelie, refused 5 times with `401` or `409` (`reason=refused`), buffer full, or not sent at shutdown. |
 | `apiable.catalog_fetch_failed` | WARN | The SDK could not fetch the catalog. |
 
-No line holds a token, a secret or a value taken from the request.
+No line holds a token, a secret or a value taken from the request. `apiable.caller_stopped` names the
+client of a token that verified.
 
 A client you give, an `*http.Client` or a `KeelieClient`, never stops your process. One that panics,
 or answers with neither a response nor an error, is a failed request: `error=client_panic` or

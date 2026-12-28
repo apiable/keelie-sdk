@@ -313,6 +313,11 @@ internal sealed class FakeKeelie : HttpMessageHandler
         var headers = request.Headers.Concat(request.Content?.Headers ?? Enumerable.Empty<KeyValuePair<string, IEnumerable<string>>>())
             .ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase);
         var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
+        if (request.RequestUri!.AbsolutePath == UsageReporter.StandingsPath)
+        {
+            // The check of a new caller, in the background. StopTests is about it.
+            return FakeIssuer.Json(new { standings = Array.Empty<object>() });
+        }
         Requests.Enqueue(new Sent(request.Method.Method, request.RequestUri!.ToString(), headers, body));
         if (Hold is { } hold)
         {
