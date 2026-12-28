@@ -28,6 +28,12 @@ module Keelie
   # outcome then has the same key on every repeat, in every process and in every
   # language, and keelie keeps the key in every month. A repeat burns nothing.
   #
+  # keelie answers each report with the credits its callers have left. The reporter
+  # counts them down as your app records use, and {#stopped} says why a call must be
+  # refused. The guards ask it for you when you give them the reporter. The thread also
+  # asks keelie about a caller it sees for the first time, at once, and about each caller
+  # it refuses, at each interval. No request waits for these answers.
+  #
   # A report that fails never stops a request:
   #
   # - A network error, a 401, 408, 409, 429 or a 5xx keeps the batch. The thread sends
@@ -47,12 +53,15 @@ module Keelie
   # cannot send in time are lost, with a log line.
   #
   # A process that forks, such as a Puma or Unicorn worker under +preload_app+, gets a
-  # new, empty buffer and its own thread in the child, on the child's first {#record}.
+  # new, empty buffer and its own thread in the child, on the child's first {#record} or
+  # {#stopped}.
   # Events recorded in the parent stay with the parent: the child drops its copy of
   # them, and {#close} in the child does not send them.
   class UsageReporter
     # The one place that names keelie's usage endpoint.
     PATH = "/usage-events:report"
+    # The one place that names keelie's check of what callers have left.
+    STANDINGS_PATH = "/usage-standings:check"
     UNITS = %w[request tool_call token outcome].freeze
     OUTCOME = "outcome"
     # What keelie takes in one event, and in one batch.
@@ -74,14 +83,18 @@ module Keelie
     # them at most, in all, then it is dropped.
     REFUSED_STATUSES = [401, 409].freeze
     MAX_REFUSED_SENDS = 5
+    # The most callers keelie takes in one check.
+    MAX_CHECKED_CALLERS = 1000
+    # New callers of a busy moment go in one check, and not in one each.
+    CHECK_PAUSE_SECONDS = 0.25
     CONTROL = /[\x00-\x1f\x7f]/
     PROBLEM_CODE = /\A[a-z0-9-]{1,64}\z/
 
     # +keelie+ sends a request to keelie with the auth of a credential that may report
     # usage: a {SdkCredential}. Raises ArgumentError when an option is out of range.
     #
-    # Make one reporter for the process. The first {#record} starts its thread. Call
-    # {#close} when the process shuts down.
+    # Make one reporter for the process. The first {#record} or {#stopped} starts its
+    # thread. Call {#close} when the process shuts down.
     def initialize(keelie, batch_size: BATCH_SIZE, flush_interval_seconds: FLUSH_INTERVAL_SECONDS,
                    max_buffered_events: MAX_BUFFERED_EVENTS)
       unless batch_size.is_a?(Integer) && batch_size.between?(1, MAX_BATCH_SIZE)
@@ -165,21 +178,48 @@ module Keelie
         reset if forked?
         if @events.size >= @max
           # The oldest event goes to take this one.
-          @events.shift
+          settle([@events.shift])
           @dropped += 1
         end
         @events << event
+        empty = @standings.spend(caller_of(event), cost_of(event), monotonic)
         ensure_thread
-        if @events.size >= @batch_size
-          @woken = true
-          @wake.signal
+        # With +empty+ the last credits are gone: tell keelie now, so a top-up can start and
+        # other processes hear of it.
+        if empty || @events.size >= @batch_size
+          @hurry = true
+          wake
         end
       end
       nil
     end
 
-    # Start the background thread. {#record} starts it too; this is for a process that
-    # wants it running first.
+    # Why the call of this token must be refused, or nil when it may run. It makes no
+    # network call and never raises.
+    #
+    # - +:credits+: the balance is used up.
+    # - +:spend_limit+: the spend limit of this month is reached.
+    # - +:subscription_inactive+: the subscription is canceled, suspended or not paid.
+    # - +:credential_revoked+: the credential is revoked.
+    #
+    # Ask it at the start of a call, after the token verified. {Rack::TokenGuard} and
+    # {Rack::McpGuard} do so when they have the reporter. A caller this process has not
+    # seen passes, and the thread asks keelie about it at once.
+    def stopped(claims)
+      return nil if @closed || !name?(claims.azp)
+
+      caller = [claims.azp.encode(Encoding::UTF_8), claims.consumer_id]
+      @lock.synchronize do
+        reset if forked?
+        reason, ask_now = @standings.stopped(caller, monotonic)
+        ensure_thread
+        wake if ask_now
+        reason
+      end
+    end
+
+    # Start the background thread. {#record} and {#stopped} start it too; this is for a
+    # process that wants it running first.
     def start
       @lock.synchronize do
         reset if forked?
@@ -209,7 +249,7 @@ module Keelie
       flusher = Thread.new { flush }
       flusher.report_on_exception = false
       flusher.kill unless flusher.join([deadline - monotonic, 0].max)
-      lost = @lock.synchronize { @events.size + (@pending ? @pending[2] : 0) }
+      lost = @lock.synchronize { @events.size + (@pending ? @pending[2].size : 0) }
       Log.warn("apiable.usage_dropped events=#{lost} reason=closed") if lost.positive?
       nil
     end
@@ -245,12 +285,25 @@ module Keelie
     def reset
       @pid = Process.pid
       @events = []
-      # The batch on its way, kept as sent: [key, body, count, refused], where +refused+
+      # The batch on its way, kept as sent: [key, body, events, refused], where +refused+
       # counts its 401 and 409 answers. A retry repeats its key and its body.
       @pending = nil
       @dropped = 0
+      @standings = Standings.new
+      # There is work that must not wait for the interval.
       @woken = false
+      # That work is the buffer: it must be sent before the interval ends.
+      @hurry = false
+      # keelie does not answer the checks. An outage writes one log line, and not one for
+      # each check.
+      @checks_fail = false
       @thread = nil
+    end
+
+    # Call it under the lock.
+    def wake
+      @woken = true
+      @wake.signal
     end
 
     def ensure_thread
@@ -264,29 +317,43 @@ module Keelie
     end
 
     def run
-      retrying = false
+      due = monotonic + @interval
+      # After a failure of keelie or the network, nothing is sent before the next interval,
+      # whatever fills the buffer. Then the same batch goes again.
+      sent = true
+      # The same for the checks. A keelie that answers no check still gets the full batches.
+      answered = true
       loop do
-        @lock.synchronize do
-          @wake.wait(@lock, @interval) unless retrying || @woken || @closed
+        flush_now = @lock.synchronize do
+          until @closed || (sent && @woken) || (left = due - monotonic) <= 0
+            @wake.wait(@lock, left)
+          end
           @woken = false
+          @hurry.tap { @hurry = false }
         end
         return if @closed
 
+        at_interval = monotonic >= due
+        asked = 0
         begin
-          retrying = !flush
+          sent = flush if flush_now || at_interval
+          # The answers of a flush bring the standing of the callers in it. Ask for the rest.
+          asked, answered = check(refused: at_interval) if sent && (at_interval || answered)
         rescue StandardError => e
           # The thread must outlive any failure.
           Log.warn("apiable.usage_flush_failed error=#{e.class.name}")
-          retrying = true
+          sent = false
         end
-        # keelie or the network failed. Wait one interval, whatever fills the buffer,
-        # then send the same batch again.
-        pause if retrying
+        if at_interval || !sent
+          due = monotonic + @interval
+        elsif asked.positive?
+          pause([CHECK_PAUSE_SECONDS, @interval].min)
+        end
       end
     end
 
-    def pause
-      deadline = monotonic + @interval
+    def pause(seconds)
+      deadline = monotonic + seconds
       @lock.synchronize do
         until @closed || (left = deadline - monotonic) <= 0
           @wake.wait(@lock, left)
@@ -294,13 +361,61 @@ module Keelie
       end
     end
 
-    # Send every batch in the buffer. False if a batch must be sent again later.
+    # Ask keelie what the callers in question may still spend. How many there were, and
+    # false if keelie did not answer: they stay in question.
+    def check(refused:)
+      callers = @lock.synchronize { @standings.to_ask(monotonic, refused: refused) }
+      callers.each_slice(MAX_CHECKED_CALLERS) do |some|
+        body = { "callers" => some.map { |client, consumer| { "client_id" => client, "consumer_id" => consumer }.compact } }
+        begin
+          response = @keelie.call("POST", STANDINGS_PATH, body: JSON.generate(body, ascii_only: true),
+                                                          headers: { "Content-Type" => "application/json" })
+          failure = "status=#{response.status}" unless response.status.between?(200, 299)
+        rescue StandardError => e
+          failure = "error=#{e.class.name}"
+        end
+        if failure
+          Log.warn("apiable.standings_not_read callers=#{some.size} #{failure}") unless @checks_fail
+          @checks_fail = true
+          return [callers.size, false]
+        end
+        @checks_fail = false
+        read_standings(response.body, some)
+      end
+      [callers.size, true]
+    end
+
+    # Take in what an answer says its callers have left.
+    def read_standings(body, asked = [])
+      answer = StrictJSON.lenient(body.to_s)
+      @lock.synchronize { @standings.read(answer, monotonic, asked) }
+    rescue JSON::ParserError
+      nil # It says nothing.
+    end
+
+    # Call it under the lock.
+    def settle(events)
+      events.each { |event| @standings.settle(caller_of(event), cost_of(event)) }
+    end
+
+    def caller_of(event) = [event["client_id"], event["consumer_id"]]
+    def cost_of(event) = event["credits"] ? Standings.millionths(event["credits"]) : 0
+
+    # Send what is in the buffer now. False if a batch must be sent again later.
+    #
+    # Events that come in while it sends wait for the next flush. Otherwise a busy process
+    # would send without end, a few events at a time, and never check its callers.
     def flush
       @flushing.synchronize do
+        waiting = @lock.synchronize { @events.size }
         loop do
           batch = @lock.synchronize do
             reset if forked?
-            @pending ||= next_batch
+            if @pending.nil? && waiting.positive?
+              @pending = next_batch
+              waiting -= @batch_size
+            end
+            @pending
           end
           return true if batch.nil?
           return false unless deliver(batch)
@@ -316,12 +431,13 @@ module Keelie
       return nil if @events.empty?
 
       events = @events.shift(@batch_size)
-      [SecureRandom.uuid, JSON.generate({ "events" => events }, ascii_only: true), events.size, 0]
+      [SecureRandom.uuid, JSON.generate({ "events" => events }, ascii_only: true), events, 0]
     end
 
     # Send one batch. True when it is done with: kept by keelie, or dropped.
     def deliver(batch)
-      key, body, count = batch
+      key, body, events = batch
+      count = events.size
       begin
         response = @keelie.call("POST", PATH, body: body,
                                               headers: { "Content-Type" => "application/json", "Idempotency-Key" => key })
@@ -333,12 +449,16 @@ module Keelie
       status = response.status
       if status.between?(200, 299)
         Log.debug("apiable.usage_sent events=#{count}")
+        # First the events, then the answer, which has them taken off already.
+        @lock.synchronize { settle(events) }
+        read_standings(response.body)
         return true
       end
       if REFUSED_STATUSES.include?(status)
         batch[3] += 1
         if batch[3] >= MAX_REFUSED_SENDS
           Log.warn("apiable.usage_dropped events=#{count} reason=refused status=#{status}")
+          @lock.synchronize { settle(events) }
           return true
         end
       end
@@ -347,6 +467,7 @@ module Keelie
         return false
       end
       Log.warn("apiable.usage_dropped events=#{count} status=#{status} type=#{problem_type(response.body)}")
+      @lock.synchronize { settle(events) }
       true
     end
 

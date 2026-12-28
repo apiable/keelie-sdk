@@ -111,6 +111,9 @@ module Support
     end
 
     def call(method, path, body: nil, headers: {})
+      # The background thread asks about each caller. The tests of the stop have their own keelie.
+      return Keelie::Response.new(200, {}, '{"standings":[]}') if path == Keelie::UsageReporter::STANDINGS_PATH
+
       answer = @lock.synchronize do
         @sent << Sent.new(method, path, headers["Idempotency-Key"], JSON.parse(body)["events"], headers)
         @answers.shift || 202

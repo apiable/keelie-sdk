@@ -55,7 +55,8 @@ KEELIE_SCOPES = Keelie::ScopeMap.new("GET /v1/orders/:order_id" => "orders:read"
 KEELIE_REPORTER = Keelie::UsageReporter.new(KEELIE)
 
 Rails.application.config.middleware.use Keelie::Rack::TokenGuard,
-                                        verifier: KEELIE_VERIFIER, metadata: KEELIE_METADATA
+                                        verifier: KEELIE_VERIFIER, metadata: KEELIE_METADATA,
+                                        reporter: KEELIE_REPORTER
 at_exit { KEELIE_REPORTER.close }
 ```
 
@@ -84,7 +85,8 @@ What each line does:
 
 - `Keelie::Rack::TokenGuard` checks the token of every request under your address, except a CORS
   preflight. It refuses a missing or bad token with `401`, before Rails routes the request, and
-  puts the claims in `request.env["keelie.claims"]`.
+  puts the claims in `request.env["keelie.claims"]`. With `reporter`, it also refuses a Consumer who
+  has nothing left to spend, with `402`. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend).
 - `keelie_scope_check` refuses a token that does not carry the scope of the route, with `403`.
 - `KEELIE_REPORTER.record` puts one usage event in memory and returns at once. A background thread
   sends the events to keelie every 5 seconds. `credits` is what the call costs the Consumer.
@@ -103,7 +105,7 @@ processes, and needs none. Each object is safe to share between the threads of o
 
 Puma and Unicorn can load your app once and fork the workers from it (`preload_app!`). The
 reporter is made before the fork, and that is correct: a forked worker starts with an empty buffer
-and starts its own background thread on its first `record`. Events recorded before the fork stay
+and starts its own background thread on its first call. Events recorded before the fork stay
 with the parent. Close the reporter in each worker as it stops. In Puma's `config/puma.rb`:
 
 ```ruby
@@ -127,6 +129,7 @@ this for a server that does not fork.
 | Tell an agent where to get a token (RFC 9728) | `Keelie::ProtectedResourceMetadata`, served by each guard |
 | Serve your AI Catalog | `Keelie::AiCatalog`, and `Keelie::Rack::AiCatalog` |
 | Report usage, and charge an outcome once | `Keelie::UsageReporter` |
+| Stop a caller that has nothing left to spend | `UsageReporter` and the guards. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Talk to keelie with your SDK credential | `Keelie::SdkCredential` |
 
 The core has no framework in it. A framework other than Rails uses the Rack middleware as it is,
@@ -236,16 +239,20 @@ matches only itself, and a route matches only itself. Answer `InsufficientScope`
 ## `Keelie::Rack::TokenGuard`
 
 ```ruby
-use Keelie::Rack::TokenGuard, verifier: verifier, metadata: metadata            # config.ru
-config.middleware.use Keelie::Rack::TokenGuard, verifier: verifier, metadata: metadata  # Rails
+# config.ru. In Rails: config.middleware.use Keelie::Rack::TokenGuard, ...
+use Keelie::Rack::TokenGuard, verifier: verifier, metadata: metadata,
+                              reporter: reporter, billing_url: "https://portal.example.com/billing"
 ```
+
+`reporter` and `billing_url` are optional. `billing_url` is your page where a Consumer buys credits.
 
 | Request | Answer |
 |---|---|
 | `GET` or `HEAD` of the metadata address | `200`, the metadata. No token is needed. |
 | No Bearer token | `401`, `WWW-Authenticate: Bearer resource_metadata="..."` |
 | A token that does not verify | `401`, `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`, an empty body. The same answer for every reason. |
-| A token that verifies | Your app, with the claims in `env["keelie.claims"]`. |
+| A caller that has nothing left to spend, with `reporter` | `402`, with the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
+| Any other token that verifies | Your app, with the claims in `env["keelie.claims"]`. |
 | A path outside your address | Your app, untouched. |
 | A CORS preflight | Your app, untouched. Your own CORS middleware answers it. |
 | Any other `OPTIONS` request | The same as any other method: it needs a token. |
@@ -333,6 +340,7 @@ map("/mcp") { run transport }
 | `tools` | Each tool name and the one scope it requires. A tool that is not here is refused. |
 | `reporter` | The process's one `UsageReporter`. |
 | `max_body_bytes` | The largest body it reads. 4 MiB. |
+| `billing_url` | Your page where a Consumer buys credits. Optional. |
 
 Give the MCP endpoint itself as the `resource` of the metadata. In Rails, add the guard with
 `config.middleware.use` and mount the transport in `config/routes.rb`. It works with the official
@@ -346,6 +354,7 @@ It reads the body once, checks it, and hands the very bytes it checked to your s
 |---|---|
 | A `tools/call` whose tool's scope the token carries | Your server. One `tool_call` event is recorded when your server returns a `2xx` status. |
 | A `tools/call` whose tool's scope the token lacks, or that is not mapped | `403`, JSON-RPC `-31001`, `WWW-Authenticate: Bearer error="insufficient_scope"`. The answer does not name the scope. |
+| A `tools/call` of a caller that has nothing left to spend | `402`, JSON-RPC `-31002`. `data` holds the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Any other JSON-RPC method | Your server, with no scope check. |
 | A body that is not UTF-8 JSON, or is nested more than 1000 deep. A comment is refused, as in Python, though older json gems read one. | `400`, `-32700` |
 | A batch (an array), a body that is not an object, a key given twice, or a `tools/call` with no `id` | `400`, `-32600` |
@@ -455,7 +464,7 @@ Python reference: the rules are the same.
 
 ### `reporter.start`
 
-Starts the background thread. The first `record` starts it too.
+Starts the background thread. The first `record` or `stopped` starts it too.
 
 ### `reporter.close(timeout = 10.0)`
 
@@ -476,6 +485,31 @@ A `401` or a `409` can repeat for ever, for example for a credential that keelie
 batch gets 5 of these answers at most, in all. Then the SDK drops it, with
 `apiable.usage_dropped events=N reason=refused status=...`. A network error or a `5xx` does not
 count toward the 5.
+
+## Stop a caller that has nothing left to spend
+
+A Consumer can use all their credits, or reach the usage limit of the month, long before their token
+expires. Give your guard the reporter, and pass `credits` to `record`. The guard then answers `402`
+with the reason, and your route does not run. After a top-up, a higher limit or a new month, the
+calls work again within seconds.
+
+```ruby
+use Keelie::Rack::TokenGuard, verifier: verifier, metadata: metadata,
+                              reporter: reporter, billing_url: "https://portal.example.com/billing"
+```
+
+The SDK never asks keelie while a request waits. So the first calls of a new caller pass, and calls
+that run at the same time can go below zero. The [Python
+reference](python.md#stop-a-caller-that-has-nothing-left-to-spend) lists the answers, the reasons
+and these limits. They are the same here.
+
+### `reporter.stopped(claims)`
+
+Why the call of this token must be refused, or `nil`. It makes no network call and never raises. The
+guards call it for you. Call it yourself when you verify tokens in your own code, or to keep your
+free routes open: leave the reporter out of the guard, and check it in the routes that cost credits.
+
+It returns `:credits`, `:spend_limit`, `:subscription_inactive` or `:credential_revoked`.
 
 ## `Keelie::SdkCredential`
 
@@ -519,6 +553,8 @@ Any object with `debug`, `info` and `warn` fits.
 | `apiable.keys_not_refreshed` | warn | A fetch failed. The keys in hand go on verifying. |
 | `apiable.key_skipped` | warn | The SDK could not load one key of the set, or the key is under 2048 bits. The rest of the set loads. Only a key's public part is read, so a key published with its private part still loads. |
 | `apiable.mcp_refused` | info | `McpGuard` refused a request. |
+| `apiable.caller_stopped reason=...` | info | A guard refused a caller that has nothing left to spend. It names the client of the token. |
+| `apiable.standings_not_read` | warn | keelie did not say what callers have left. The SDK stops nobody new until it answers. One line for each outage. |
 | `apiable.usage_event_invalid reason=...` | warn | `record` left out an event that keelie would refuse. |
 | `apiable.usage_sent` | debug | keelie took a batch. |
 | `apiable.usage_not_sent` | warn | A batch failed and waits for a retry. |
