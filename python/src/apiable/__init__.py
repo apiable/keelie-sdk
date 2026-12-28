@@ -1,4 +1,4 @@
-"""The Keelie SDK, by Apiable. In development, not released.
+"""The Keelie SDK, by Apiable.
 
 Source: https://github.com/apiable/keelie-sdk
 
@@ -20,7 +20,7 @@ from apiable.standings import StopReason
 from apiable.tokens import Claims, TokenRejected, TokenVerifier
 from apiable.usage import UsageReporter
 
-__version__ = "0.0.3"
+__version__ = "0.1.0"
 
 __all__ = [
     "AiCatalog",

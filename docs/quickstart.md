@@ -76,8 +76,7 @@ this address. You can set it later with `PATCH /products/{productId}`.
 pip install keelie-sdk
 ```
 
-> **Note:** the SDK is not released yet. Until it is, install it from this repository:
-> `pip install "keelie-sdk @ git+https://github.com/apiable/keelie-sdk#subdirectory=python"`.
+> **Note:** use version 0.1.0 or later. Earlier versions do not have the stop that step 5 uses.
 
 ## 4. Configure the SDK
 
