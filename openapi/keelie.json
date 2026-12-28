@@ -1,6 +1,36 @@
 {
   "components": {
     "schemas": {
+      "AddOn": {
+        "additionalProperties": false,
+        "description": "More credits each month, on top of the plan, for more each month.\n\nA quantity on the subscription, not a second subscription: one renewal pays the plan and its\nadd-ons together. An add-on is named by its credits, as a pack is.",
+        "properties": {
+          "credits": {
+            "description": "How many more credits each month holds.",
+            "examples": [
+              5000
+            ],
+            "minimum": 0.0,
+            "title": "Credits",
+            "type": "integer"
+          },
+          "price": {
+            "description": "What it adds to the monthly fee, in the minor units of the plan's currency.",
+            "examples": [
+              2500
+            ],
+            "minimum": 0.0,
+            "title": "Price",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "credits",
+          "price"
+        ],
+        "title": "AddOn",
+        "type": "object"
+      },
       "AgentList": {
         "description": "One page of the Keelie Registry. `items` is `[]` when nothing is published.",
         "properties": {
@@ -1514,6 +1544,37 @@
         "title": "Health",
         "type": "object"
       },
+      "HeldAddOn": {
+        "additionalProperties": false,
+        "description": "One of the plan's add-ons, and how many of it a subscription holds.",
+        "properties": {
+          "credits": {
+            "description": "The add-on: the number of credits it adds each month, from the plan.",
+            "examples": [
+              5000
+            ],
+            "minimum": 1.0,
+            "title": "Credits",
+            "type": "integer"
+          },
+          "quantity": {
+            "description": "How many of it.",
+            "examples": [
+              2
+            ],
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "credits",
+          "quantity"
+        ],
+        "title": "HeldAddOn",
+        "type": "object"
+      },
       "IdentityProviderPut": {
         "additionalProperties": false,
         "description": "The whole settings of the Provider's identity provider. A `PUT` replaces all of them.",
@@ -2023,6 +2084,40 @@
             "title": "Allowance Remaining",
             "type": "integer"
           },
+          "allowance_resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the next month starts, in UTC: each credential counts again, and the allowance is full again. `null` when `metered` is false.",
+            "examples": [
+              "2027-01-01T00:00:00Z"
+            ],
+            "title": "Allowance Resets At"
+          },
+          "allowance_total": {
+            "default": 0,
+            "description": "The credits this month gives for new credentials: your plan's, and those you added in the month. 0 when `metered` is false.",
+            "examples": [
+              300
+            ],
+            "title": "Allowance Total",
+            "type": "integer"
+          },
+          "allowance_used": {
+            "default": 0,
+            "description": "The credits of `allowance_total` that are used: `allowance_total` less `allowance_remaining`. Your own admin and SDK credentials use none.",
+            "examples": [
+              212
+            ],
+            "title": "Allowance Used",
+            "type": "integer"
+          },
           "created_at": {
             "description": "When the Provider signed up.",
             "examples": [
@@ -2154,6 +2249,22 @@
             ],
             "title": "Next Issuer"
           },
+          "plan_payment_due_by": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while the monthly fee of your own Keelie plan is not paid. Until this time you keep the allowance of your plan. After it you have the allowance of Pay as you go. Your Consumers keep getting tokens in both. `null` when you owe nothing.",
+            "examples": [
+              "2027-01-15T00:00:00Z"
+            ],
+            "title": "Plan Payment Due By"
+          },
           "primary_color": {
             "anyOf": [
               {
@@ -2253,6 +2364,40 @@
               300
             ],
             "title": "Allowance Remaining",
+            "type": "integer"
+          },
+          "allowance_resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the next month starts, in UTC: each credential counts again, and the allowance is full again. `null` when `metered` is false.",
+            "examples": [
+              "2027-01-01T00:00:00Z"
+            ],
+            "title": "Allowance Resets At"
+          },
+          "allowance_total": {
+            "default": 0,
+            "description": "The credits this month gives for new credentials: your plan's, and those you added in the month. 0 when `metered` is false.",
+            "examples": [
+              300
+            ],
+            "title": "Allowance Total",
+            "type": "integer"
+          },
+          "allowance_used": {
+            "default": 0,
+            "description": "The credits of `allowance_total` that are used: `allowance_total` less `allowance_remaining`. Your own admin and SDK credentials use none.",
+            "examples": [
+              212
+            ],
+            "title": "Allowance Used",
             "type": "integer"
           },
           "created_at": {
@@ -2375,6 +2520,22 @@
               "https://auth.portal-labs.example/realms/01a0c35e-a803-71e6-af8c-18eec66b1b1d"
             ],
             "title": "Next Issuer"
+          },
+          "plan_payment_due_by": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while the monthly fee of your own Keelie plan is not paid. Until this time you keep the allowance of your plan. After it you have the allowance of Pay as you go. Your Consumers keep getting tokens in both. `null` when you owe nothing.",
+            "examples": [
+              "2027-01-15T00:00:00Z"
+            ],
+            "title": "Plan Payment Due By"
           },
           "primary_color": {
             "anyOf": [
@@ -2714,6 +2875,23 @@
         "additionalProperties": false,
         "description": "The `pricing` document. One shape, for every plan.\n\nA monthly fee, an included quantity, and the packs that fill the balance again. Setting\n`fee` and `credits_per_period` to zero is the balance-only plan — the same row and the\nsame code path, not a second kind of plan.",
         "properties": {
+          "add_ons": {
+            "description": "What a Consumer can add to every month: more credits for a higher monthly fee. One bought in the middle of a month costs the share of the days left, and gives all its credits at once. They expire with the plan's own credits.",
+            "examples": [
+              [
+                {
+                  "credits": 5000,
+                  "price": 2500
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AddOn"
+            },
+            "maxItems": 10,
+            "title": "Add Ons",
+            "type": "array"
+          },
           "auto_reload": {
             "anyOf": [
               {
@@ -3130,8 +3308,25 @@
       },
       "PricingPatch": {
         "additionalProperties": false,
-        "description": "A merge patch of the `pricing` document. A part left out stays as it is.\n\nEvery part but `auto_reload` always has a value, so `null` on it is a 422. `auto_reload:\nnull` removes the defaults. A sent `credit_packs` or `auto_reload` replaces the old one\nwhole.",
+        "description": "A merge patch of the `pricing` document. A part left out stays as it is.\n\nEvery part but `auto_reload` always has a value, so `null` on it is a 422. `auto_reload:\nnull` removes the defaults. A sent `credit_packs`, `add_ons` or `auto_reload` replaces the\nold one whole.",
         "properties": {
+          "add_ons": {
+            "description": "What a Consumer can add to every month. Replaces the old list.",
+            "examples": [
+              [
+                {
+                  "credits": 5000,
+                  "price": 2500
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AddOn"
+            },
+            "maxItems": 10,
+            "title": "Add Ons",
+            "type": "array"
+          },
           "auto_reload": {
             "anyOf": [
               {
@@ -4767,6 +4962,23 @@
       "StoredPricing": {
         "description": "The same document, read back off a row.\n\nTolerant where `PlanPricing` is strict. A stored document is data keelie already\naccepted, so reading it must not fail: a member added to the shape in a later release\nwould otherwise make every read of an older row a 500, and a 500 means keelie is broken.",
         "properties": {
+          "add_ons": {
+            "description": "What a Consumer can add to every month: more credits for a higher monthly fee. One bought in the middle of a month costs the share of the days left, and gives all its credits at once. They expire with the plan's own credits.",
+            "examples": [
+              [
+                {
+                  "credits": 5000,
+                  "price": 2500
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AddOn"
+            },
+            "maxItems": 10,
+            "title": "Add Ons",
+            "type": "array"
+          },
           "auto_reload": {
             "anyOf": [
               {
@@ -5229,6 +5441,166 @@
         "title": "SubjectSubscription",
         "type": "object"
       },
+      "SubscriptionAddOnRead": {
+        "description": "An add-on, ready for the Consumer to confirm with Stripe.js.\n\nThe payment is the Provider's, in the Provider's Stripe account. Set up Stripe.js with\n`publishable_key` and `stripe_account`, then confirm `client_secret`. The subscription holds\nthe add-on, and the credits reach the balance, when Stripe says the payment succeeded. The\ncard is saved for the renewals.",
+        "properties": {
+          "amount_minor": {
+            "description": "What the Consumer pays now, in the minor units of `currency`, before any tax: the monthly price for the days left in the month, the day of the request included, rounded down.",
+            "examples": [
+              1290
+            ],
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "application_fee_minor": {
+            "description": "Apiable's part of `amount_minor`, in the same units. Stripe moves it to Apiable when the payment succeeds. Stripe's own fees are the Provider's.",
+            "examples": [
+              38
+            ],
+            "title": "Application Fee Minor",
+            "type": "integer"
+          },
+          "client_secret": {
+            "description": "What Stripe.js confirms the payment with. Give it to the Consumer's page only, and never log it.",
+            "examples": [
+              "pi_3Q2w3E4r5T6y7U8i_secret_shown-to-the-page"
+            ],
+            "title": "Client Secret",
+            "type": "string"
+          },
+          "credits": {
+            "description": "The credits that reach the balance when it is paid: the whole month's, not a share.",
+            "examples": [
+              5000
+            ],
+            "title": "Credits",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The plan's currency, as Stripe writes it.",
+            "examples": [
+              "eur"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "payment_intent_id": {
+            "description": "The id of the PaymentIntent in the Provider's Stripe account.",
+            "examples": [
+              "pi_3Q2w3E4r5T6y7U8i"
+            ],
+            "title": "Payment Intent Id",
+            "type": "string"
+          },
+          "period": {
+            "description": "The month this pays the rest of, `YYYY-MM` in UTC.",
+            "examples": [
+              "2026-12"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "publishable_key": {
+            "description": "Apiable's publishable key: the first argument of `Stripe()` in Stripe.js.",
+            "examples": [
+              "pk_test_a-publishable-key"
+            ],
+            "title": "Publishable Key",
+            "type": "string"
+          },
+          "stripe_account": {
+            "description": "The Provider's Stripe account: `stripeAccount` for Stripe.js.",
+            "examples": [
+              "acct_1Q2w3E4r5T6y"
+            ],
+            "title": "Stripe Account",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "amount_minor",
+          "application_fee_minor",
+          "currency",
+          "credits",
+          "stripe_account",
+          "payment_intent_id",
+          "client_secret",
+          "publishable_key"
+        ],
+        "title": "SubscriptionAddOnRead",
+        "type": "object"
+      },
+      "SubscriptionBuyAddOn": {
+        "additionalProperties": false,
+        "description": "The Consumer adds credits to every month from now, pays the rest of this month on your page,\nand agrees to the higher monthly charge.",
+        "properties": {
+          "consent_ref": {
+            "description": "Your record that the Consumer agreed to the monthly fee: for example the version of your terms they accepted. Your terms say: the fee is charged on the 1st of each month, the first month is a share of the days left, a cancel takes effect at the end of the month with no refund, included credits expire at the end of the month unless the plan rolls them over, and credits bought in packs stay. keelie stores it with the time, because keelie makes the charge.",
+            "examples": [
+              "terms-2026-10"
+            ],
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Consent Ref",
+            "type": "string"
+          },
+          "credits": {
+            "description": "The add-on to buy: the `credits` of one of the plan's `pricing.add_ons`.",
+            "examples": [
+              5000
+            ],
+            "minimum": 1.0,
+            "title": "Credits",
+            "type": "integer"
+          },
+          "quantity": {
+            "default": 1,
+            "description": "How many of it to buy, on top of what the subscription holds.",
+            "examples": [
+              1
+            ],
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "consent_ref",
+          "credits"
+        ],
+        "title": "SubscriptionBuyAddOn",
+        "type": "object"
+      },
+      "SubscriptionChangeAddOns": {
+        "additionalProperties": false,
+        "description": "The add-ons a subscription holds from the start of the next month.",
+        "properties": {
+          "add_ons": {
+            "description": "Every add-on to keep, and how many. Never more than the subscription holds now: buy more with `:buy-add-on`. An empty list ends them all. The list it holds now takes a pending change back.",
+            "examples": [
+              [
+                {
+                  "credits": 5000,
+                  "quantity": 1
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/HeldAddOn"
+            },
+            "maxItems": 10,
+            "title": "Add Ons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "add_ons"
+        ],
+        "title": "SubscriptionChangeAddOns",
+        "type": "object"
+      },
       "SubscriptionChangePlan": {
         "additionalProperties": false,
         "description": "The plan version a subscription moves to at the start of the next month.",
@@ -5247,6 +5619,181 @@
           "plan_id"
         ],
         "title": "SubscriptionChangePlan",
+        "type": "object"
+      },
+      "SubscriptionCheckoutAddOn": {
+        "additionalProperties": false,
+        "description": "The Consumer adds credits to every month from now, pays the rest of this month on Stripe\nCheckout, and agrees to the higher monthly charge.",
+        "properties": {
+          "cancel_url": {
+            "description": "Your page that Stripe sends the Consumer to when they go back.",
+            "examples": [
+              "https://example.com/billing"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Cancel Url",
+            "type": "string"
+          },
+          "consent_ref": {
+            "description": "Your record that the Consumer agreed to the monthly fee: for example the version of your terms they accepted. Your terms say: the fee is charged on the 1st of each month, the first month is a share of the days left, a cancel takes effect at the end of the month with no refund, included credits expire at the end of the month unless the plan rolls them over, and credits bought in packs stay. keelie stores it with the time, because keelie makes the charge.",
+            "examples": [
+              "terms-2026-10"
+            ],
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Consent Ref",
+            "type": "string"
+          },
+          "credits": {
+            "description": "The add-on to buy: the `credits` of one of the plan's `pricing.add_ons`.",
+            "examples": [
+              5000
+            ],
+            "minimum": 1.0,
+            "title": "Credits",
+            "type": "integer"
+          },
+          "quantity": {
+            "default": 1,
+            "description": "How many of it to buy, on top of what the subscription holds.",
+            "examples": [
+              1
+            ],
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "success_url": {
+            "description": "Your page that Stripe sends the Consumer to after they pay. Stripe puts the session's id in place of `{CHECKOUT_SESSION_ID}`. The subscription can be `active` a few seconds after the Consumer arrives.",
+            "examples": [
+              "https://example.com/billing?paid={CHECKOUT_SESSION_ID}"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Success Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consent_ref",
+          "success_url",
+          "cancel_url",
+          "credits"
+        ],
+        "title": "SubscriptionCheckoutAddOn",
+        "type": "object"
+      },
+      "SubscriptionCheckoutAddOnRead": {
+        "description": "An add-on on Stripe's own page. Send the Consumer to `url`.\n\nThe payment is the Provider's, in the Provider's Stripe account. The card is saved for the\nrenewals. The subscription holds the add-on, and the credits reach the balance, when Stripe\nsays the payment succeeded.",
+        "properties": {
+          "amount_minor": {
+            "description": "What the Consumer pays now, in the minor units of `currency`, before any tax: the monthly price for the days left in the month, the day of the request included, rounded down.",
+            "examples": [
+              1290
+            ],
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "application_fee_minor": {
+            "description": "Apiable's part of `amount_minor`, in the same units. Stripe moves it to Apiable when the payment succeeds. Stripe's own fees are the Provider's.",
+            "examples": [
+              38
+            ],
+            "title": "Application Fee Minor",
+            "type": "integer"
+          },
+          "checkout_session_id": {
+            "description": "The id of the Checkout Session in the Provider's Stripe account.",
+            "examples": [
+              "cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Checkout Session Id",
+            "type": "string"
+          },
+          "credits": {
+            "description": "The credits that reach the balance when it is paid: the whole month's, not a share.",
+            "examples": [
+              5000
+            ],
+            "title": "Credits",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "The plan's currency, as Stripe writes it.",
+            "examples": [
+              "eur"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When Stripe closes the page, in UTC.",
+            "examples": [
+              "2026-12-02T08:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "period": {
+            "description": "The month this pays the rest of, `YYYY-MM` in UTC.",
+            "examples": [
+              "2026-12"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "status": {
+            "description": "`open` until the Consumer pays, or the session expires.",
+            "enum": [
+              "open",
+              "complete",
+              "expired"
+            ],
+            "examples": [
+              "open"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stripe_account": {
+            "description": "The Provider's Stripe account: `stripeAccount` for Stripe.js.",
+            "examples": [
+              "acct_1Q2w3E4r5T6y"
+            ],
+            "title": "Stripe Account",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stripe's page, where the Consumer pays. `null` when the session is `complete` or `expired`: a replay can find it so.",
+            "examples": [
+              "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8"
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "period",
+          "amount_minor",
+          "application_fee_minor",
+          "currency",
+          "credits",
+          "stripe_account",
+          "checkout_session_id",
+          "status",
+          "expires_at"
+        ],
+        "title": "SubscriptionCheckoutAddOnRead",
         "type": "object"
       },
       "SubscriptionCheckoutPay": {
@@ -5831,6 +6378,22 @@
       "SubscriptionRead": {
         "description": "One Consumer on one plan version, and the scopes it holds.",
         "properties": {
+          "add_ons": {
+            "description": "The add-ons it holds now, from `:buy-add-on`. Each month costs, and grants, the plan and these together.",
+            "examples": [
+              [
+                {
+                  "credits": 5000,
+                  "quantity": 2
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/HeldAddOn"
+            },
+            "title": "Add Ons",
+            "type": "array"
+          },
           "approved_at": {
             "anyOf": [
               {
@@ -5972,6 +6535,29 @@
               "2026-10"
             ],
             "title": "Paid Period"
+          },
+          "pending_add_ons": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HeldAddOn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The add-ons it holds from the start of the next month, from `:change-add-ons`. `null` when no change is pending.",
+            "examples": [
+              [
+                {
+                  "credits": 5000,
+                  "quantity": 1
+                }
+              ]
+            ],
+            "title": "Pending Add Ons"
           },
           "pending_plan_id": {
             "anyOf": [
@@ -7189,7 +7775,7 @@
         "description": "What a Provider sends to register a webhook endpoint.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold",
@@ -7199,7 +7785,7 @@
             "items": {
               "$ref": "#/components/schemas/WebhookEventType"
             },
-            "maxItems": 4,
+            "maxItems": 5,
             "minItems": 1,
             "title": "Event Types",
             "type": "array"
@@ -7441,7 +8027,7 @@
         "description": "A JSON Merge Patch of a webhook endpoint (RFC 7386).\n\n`forbid`: any other member is a 422. A member left out stays as it is. Every member always\nhas a value, so `null` is a 422. The factories stand for \"left out\" and are never read: the\nservice reads `model_fields_set`. A factory keeps `default` out of the contract.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold"
@@ -7450,7 +8036,7 @@
             "items": {
               "$ref": "#/components/schemas/WebhookEventType"
             },
-            "maxItems": 4,
+            "maxItems": 5,
             "minItems": 1,
             "title": "Event Types",
             "type": "array"
@@ -7479,6 +8065,7 @@
         "description": "An event keelie sends to a webhook endpoint.",
         "enum": [
           "usage.threshold",
+          "allowance.threshold",
           "subscription.created",
           "subscription.updated",
           "credential.revoked"
@@ -14427,6 +15014,172 @@
         ]
       }
     },
+    "/subscriptions/{subscriptionId}:buy-add-on": {
+      "post": {
+        "operationId": "buySubscriptionAddOn",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "add-on": {
+                  "summary": "A Consumer adds 5,000 credits to every month",
+                  "value": {
+                    "consent_ref": "terms-2026-12",
+                    "credits": 5000,
+                    "quantity": 1
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionBuyAddOn"
+              }
+            }
+          },
+          "description": "The add-on, how many, and the Consumer's consent to the higher monthly charge.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionAddOnRead"
+                }
+              }
+            },
+            "description": "A payment in the Provider's Stripe account, for the Consumer to confirm with Stripe.js. The subscription holds the add-on, and all its credits reach the balance, when Stripe says the payment succeeded."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active, this month's fee is not paid yet, or the month only just began. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`add-on-not-allowed` when the plan does not sell this add-on, or the subscription would hold too many. `top-up-too-small` when the share of the days left is below what Stripe charges. `tax-address-required` when the Provider charges tax and Stripe has no billing address of the Consumer: buy on Stripe's page. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stripe did not answer. `Retry-After` says when. A retry with the same `Idempotency-Key` makes no second payment."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Start the payment of more credits each month, from now",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
     "/subscriptions/{subscriptionId}:cancel": {
       "post": {
         "operationId": "cancelSubscription",
@@ -14535,6 +15288,148 @@
           }
         ],
         "summary": "Cancel a subscription at the end of this month",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:change-add-ons": {
+      "post": {
+        "operationId": "changeSubscriptionAddOns",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "none": {
+                  "summary": "A Consumer ends every add-on",
+                  "value": {
+                    "add_ons": []
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionChangeAddOns"
+              }
+            }
+          },
+          "description": "Every add-on to keep, and how many.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionRead"
+                }
+              }
+            },
+            "description": "The subscription, with the change pending in `pending_add_ons`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active or `past_due`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`add-on-not-allowed` when the list has more of an add-on than the subscription holds: use `:buy-add-on`. Also a body that is not valid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Hold fewer add-ons from the start of next month",
         "tags": [
           "Subscriptions"
         ]
@@ -14677,6 +15572,174 @@
           }
         ],
         "summary": "Move a subscription to another plan at the start of next month",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:check-out-add-on": {
+      "post": {
+        "operationId": "checkOutSubscriptionAddOn",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "A client-generated UUID. A repeat with the same key and the same request returns the first response and does nothing again.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "add-on": {
+                  "summary": "A Consumer adds 5,000 credits to every month, on Stripe's page",
+                  "value": {
+                    "cancel_url": "https://example.com/billing",
+                    "consent_ref": "terms-2026-12",
+                    "credits": 5000,
+                    "quantity": 1,
+                    "success_url": "https://example.com/billing?added={CHECKOUT_SESSION_ID}"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionCheckoutAddOn"
+              }
+            }
+          },
+          "description": "The add-on, how many, the Consumer's consent to the higher monthly charge, and your pages for after Stripe's.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionCheckoutAddOnRead"
+                }
+              }
+            },
+            "description": "A Stripe Checkout page in the Provider's Stripe account. Send the Consumer to `url`. The subscription holds the add-on, and all its credits reach the balance, when Stripe says the payment succeeded."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active, this month's fee is not paid yet, or the month only just began. `payments-not-ready` when the Provider's Stripe account cannot take charges. `tax-not-ready` when the Provider charges tax and Stripe Tax is not set up in their account. `idempotency-key-in-flight` when the first request with this `Idempotency-Key` is still running."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`add-on-not-allowed` when the plan does not sell this add-on, or the subscription would hold too many. `top-up-too-small` when the share of the days left is below what Stripe charges. Also a body that is not valid, or an `Idempotency-Key` that is missing or was used for a different request. `type` says which."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Stripe did not answer. `Retry-After` says when. A retry with the same `Idempotency-Key` makes no second payment."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Start the payment of more credits each month, on Stripe's own page",
         "tags": [
           "Subscriptions"
         ]

@@ -24,6 +24,7 @@ A webhook is a notification. It is not an invoice, and it moves no money.
 | Event | When keelie sends it |
 |---|---|
 | `usage.threshold` | A Consumer is close to a limit, or reached it. See [Warn a Consumer before their calls stop](#warn-a-consumer-before-their-calls-stop). |
+| `allowance.threshold` | You used 80 or 100 percent of your own allowance for new credentials this month. See [Your own allowance](#your-own-allowance). |
 | `subscription.created` | You subscribed a Consumer to a plan. |
 | `subscription.updated` | You changed a subscription, for example its spend cap. Also when the state of its automatic top-up changes. |
 | `credential.revoked` | A credential was revoked. It mints no new token. |
@@ -51,6 +52,7 @@ The `data` of each event:
 
 - `usage.threshold`: `subscription_id`, `spent`, `limit`, `limit_applied` (`credits`, `spend_cap`
   or `cost_ceiling`) and `percent`.
+- `allowance.threshold`: `used`, `total`, `percent` and `resets_at`.
 - `subscription.created` and `subscription.updated`: `id`, `subject_id`, `plan_id`, `status`,
   `spend_cap` (`null` when there is none), `spend_alert_percent`, `auto_reload` (`threshold`,
   `pack` and `monthly_limit`, or `null` when it is off) and `auto_reload_state`. When
@@ -58,6 +60,18 @@ The `data` of each event:
   charges nothing more. Ask the Consumer to top up and save a card, or send their new consent in
   `auto_reload`.
 - `credential.revoked`: `id`, `client_id`, `subscription_id` and `revoked_at`.
+
+## Your own allowance
+
+Your Keelie plan gives a number of credits each month. Each Consumer credential uses one at its first
+token of the month. keelie sends `allowance.threshold` when 80 percent is used, and again at 100.
+
+- At `percent` 100, a **new** credential gets no token until `resets_at`. A credential that already
+  has a token this month keeps getting them.
+- Move to a larger plan, or add more to your month, and new credentials work at once. When the larger
+  number is 80 or 100 percent used, keelie sends the event again.
+- `GET /orgs/{orgId}` shows the same numbers at any time: `allowance_used`, `allowance_total` and
+  `allowance_resets_at`.
 
 ## Warn a Consumer before their calls stop
 
