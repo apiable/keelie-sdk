@@ -3,7 +3,8 @@
 // Each line is one fixed event name, such as apiable.token_rejected, with its
 // fields as attributes. The names are the Python SDK's, so one search finds an
 // event in every language. No line holds a token, a secret or a value taken
-// from the request.
+// from the request. apiable.caller_stopped names the client of a token that
+// verified.
 package logx
 
 import (

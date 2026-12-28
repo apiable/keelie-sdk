@@ -25,6 +25,13 @@ package keelie
 // outcome then has the same key on every repeat, in every process and in every
 // language, and keelie keeps the key in every month. A repeat burns nothing.
 //
+// keelie answers each report with the credits its callers have left. The
+// reporter counts them down as your app records use, and [UsageReporter.Stopped]
+// says why a call must be refused. The guards of nethttp ask it for you when you
+// give them the reporter. The reporter also asks keelie, in the background,
+// about a caller it sees for the first time, and at each interval about the
+// callers it refuses.
+//
 // A report that fails never stops a request:
 //
 //   - A network error, a 401, 408, 409, 429 or a 5xx keeps the batch. The
@@ -65,6 +72,9 @@ import (
 // UsagePath is the one place that names keelie's usage endpoint.
 const UsagePath = "/usage-events:report"
 
+// StandingsPath is the one place that names keelie's check of what callers have left.
+const StandingsPath = "/usage-standings:check"
+
 // The units of a usage event.
 const (
 	UnitRequest  = "request"
@@ -88,6 +98,11 @@ const (
 	maxAmountDigits    = 10 // 10 ** 9, the largest amount, has ten digits
 	places             = 6
 	defaultCloseWindow = 10 * time.Second
+	// The most callers keelie takes in one check.
+	maxCheckedCallers = 1000
+	// A pause after a check that did not wait for the interval, so a process
+	// that meets many new callers asks about them together.
+	checkPause = 250 * time.Millisecond
 )
 
 // MaxRefusedSends is how many times a batch is sent while keelie answers it
@@ -146,10 +161,17 @@ type UsageReporterOptions struct {
 	MaxBufferedEvents int
 }
 
+// buffered is one event that waits: its JSON, and what it costs whom.
+type buffered struct {
+	json   []byte
+	caller caller
+	cost   credits
+}
+
 type batch struct {
 	key     string
 	body    []byte
-	count   int
+	events  []buffered
 	refused int // the sends keelie answered with 401 or 409
 }
 
@@ -163,13 +185,20 @@ type UsageReporter struct {
 	max       int
 
 	mu      sync.Mutex
-	events  [][]byte // each event's JSON, in order
+	events  []buffered // in order
 	dropped int
 	closed  bool
 	started bool
 	// pending is the batch on its way, kept as sent: a retry repeats its key and
 	// its body.
 	pending *batch
+	// hurry is true when the buffer must be sent before the interval ends.
+	hurry bool
+
+	standings *standings
+	// checksFail is true after a check that failed, so an outage writes one log
+	// line and not one each time. Only the goroutine uses it.
+	checksFail bool
 
 	wake    chan struct{}
 	stop    context.CancelFunc
@@ -181,7 +210,7 @@ type UsageReporter struct {
 // the auth of a credential that may report usage: use [NewSDKCredential]. opts
 // may be nil. It is an error when an option is out of range.
 func NewUsageReporter(keelie KeelieClient, opts *UsageReporterOptions) (*UsageReporter, error) {
-	r := &UsageReporter{keelie: keelie, batchSize: BatchSize, interval: FlushInterval, max: MaxBufferedEvents}
+	r := &UsageReporter{keelie: keelie, batchSize: BatchSize, interval: FlushInterval, max: MaxBufferedEvents, standings: newStandings(maxCallers)}
 	if opts != nil {
 		if opts.BatchSize != 0 {
 			r.batchSize = opts.BatchSize
@@ -289,23 +318,65 @@ func (r *UsageReporter) Record(e Event) {
 	}
 	if len(r.events) >= r.max {
 		// The oldest event goes to take this one.
+		r.settle(r.events[:1])
 		r.events = r.events[1:]
 		r.dropped++
 	}
-	r.events = append(r.events, b.Bytes())
-	full := len(r.events) >= r.batchSize
+	event := buffered{json: b.Bytes(), caller: caller{e.ClientID, consumer}}
+	if cost != "" {
+		event.cost, _ = parseCredits(cost)
+	}
+	empty := r.standings.spend(event.caller, event.cost, time.Now())
+	r.events = append(r.events, event)
+	// With empty, the last credits are gone: tell keelie now, so a top-up can
+	// start and other processes hear of it.
+	now := empty || len(r.events) >= r.batchSize
+	if now {
+		r.hurry = true
+	}
 	r.startLocked()
 	r.mu.Unlock()
-	if full {
-		select {
-		case r.wake <- struct{}{}:
-		default:
-		}
+	if now {
+		r.wakeUp()
 	}
 }
 
-// Start starts the goroutine that sends the events. Record starts it too; this
-// is for a process that wants it running first.
+// Stopped is why the call of this token must be refused, or "" when it may run.
+// It makes no network call.
+//
+// Ask it at the start of a call, after the token verified. The guards of nethttp
+// do so when they have the reporter. A caller this process has not seen passes,
+// and the reporter asks keelie about it at once.
+func (r *UsageReporter) Stopped(claims *Claims) StopReason {
+	if claims == nil || !nameOK(claims.AZP) {
+		return ""
+	}
+	r.mu.Lock()
+	closed := r.closed
+	if !closed {
+		r.startLocked()
+	}
+	r.mu.Unlock()
+	if closed {
+		return ""
+	}
+	reason, askNow := r.standings.stopped(caller{claims.AZP, claims.ConsumerID}, time.Now())
+	if askNow {
+		r.wakeUp()
+	}
+	return reason
+}
+
+// wakeUp makes the goroutine work before its interval ends.
+func (r *UsageReporter) wakeUp() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Start starts the goroutine that sends the events. Record and Stopped start it
+// too; this is for a process that wants it running first.
 func (r *UsageReporter) Start() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -356,7 +427,7 @@ func (r *UsageReporter) Close(ctx context.Context) {
 	r.mu.Lock()
 	lost := len(r.events)
 	if r.pending != nil {
-		lost += r.pending.count
+		lost += len(r.pending.events)
 	}
 	r.mu.Unlock()
 	if lost > 0 {
@@ -366,34 +437,115 @@ func (r *UsageReporter) Close(ctx context.Context) {
 
 func (r *UsageReporter) run() {
 	defer close(r.done)
-	retry := false
+	due := time.Now().Add(r.interval)
+	// After a failure of keelie or the network, nothing is sent before the next
+	// interval, whatever fills the buffer. Then the same batch goes again.
+	sent := true
+	// The same for the checks. A keelie that answers no check still gets the
+	// full batches.
+	answered := true
 	for {
-		if !retry {
-			select {
-			case <-r.wake:
-			case <-time.After(r.interval):
-			case <-r.stopped.Done():
-				return
-			}
+		wake := r.wake
+		if !sent {
+			wake = nil
+		}
+		select {
+		case <-wake:
+		case <-time.After(time.Until(due)):
+		case <-r.stopped.Done():
+			return
 		}
 		select {
 		case <-r.wake:
 		default:
 		}
-		retry = !r.safeFlush(r.stopped)
+		atInterval := !time.Now().Before(due)
+		r.mu.Lock()
+		flush := atInterval || r.hurry
+		r.hurry = false
+		r.mu.Unlock()
+		asked := 0
+		if flush {
+			sent = r.safeFlush(r.stopped)
+		}
+		// The answers of a flush bring the standing of the callers in it. Ask for the rest.
+		if sent && (atInterval || answered) {
+			asked, answered = r.safeCheck(r.stopped, atInterval)
+		}
 		if r.stopped.Err() != nil {
 			return
 		}
-		if retry {
-			// keelie or the network failed. Wait one interval, whatever fills
-			// the buffer, then send the same batch again.
+		if atInterval || !sent {
+			due = time.Now().Add(r.interval)
+		} else if asked > 0 {
 			select {
-			case <-time.After(r.interval):
+			case <-time.After(min(checkPause, r.interval)):
 			case <-r.stopped.Done():
 				return
 			}
 		}
 	}
+}
+
+// safeCheck is check, run where a panic would stop the process.
+func (r *UsageReporter) safeCheck(ctx context.Context, refused bool) (asked int, ok bool) {
+	defer func() {
+		if recover() != nil {
+			r.checkFailed(0, "error", errorName(errClientPanic))
+			ok = false
+		}
+	}()
+	return r.check(ctx, refused)
+}
+
+// check asks keelie what the callers in question may still spend, and gives
+// their number. It is false if keelie did not answer: they stay in question.
+func (r *UsageReporter) check(ctx context.Context, refused bool) (asked int, ok bool) {
+	callers := r.standings.toAsk(time.Now(), refused)
+	for start := 0; start < len(callers); start += maxCheckedCallers {
+		some := callers[start:min(start+maxCheckedCallers, len(callers))]
+		var body bytes.Buffer
+		body.WriteString(`{"callers":[`)
+		for i, c := range some {
+			if i > 0 {
+				body.WriteByte(',')
+			}
+			pairs := []string{"client_id", c.clientID}
+			if c.consumerID != "" {
+				pairs = append(pairs, "consumer_id", c.consumerID)
+			}
+			pyjson.Object(&body, pairs...)
+		}
+		body.WriteString(`]}`)
+		header := http.Header{"Content-Type": {"application/json"}}
+		resp, err := sendTo(ctx, r.keelie, http.MethodPost, StandingsPath, header, body.Bytes())
+		if err != nil {
+			if ctx.Err() == nil {
+				r.checkFailed(len(some), "error", errorName(err))
+			}
+			return len(callers), false
+		}
+		answer, err := readBody(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			r.checkFailed(len(some), "status", resp.StatusCode)
+			return len(callers), false
+		}
+		if err != nil {
+			r.checkFailed(len(some), "error", errorName(err))
+			return len(callers), false
+		}
+		r.checksFail = false
+		r.standings.read(answer, time.Now(), some)
+	}
+	return len(callers), true
+}
+
+func (r *UsageReporter) checkFailed(callers int, key string, value any) {
+	if !r.checksFail {
+		logx.Warn("apiable.standings_not_read", "callers", callers, key, value)
+	}
+	r.checksFail = true
 }
 
 // safeFlush is flush, run where a panic would stop the process: the reporter's
@@ -409,14 +561,22 @@ func (r *UsageReporter) safeFlush(ctx context.Context) (ok bool) {
 	return r.flush(ctx)
 }
 
-// flush sends every batch in the buffer. It is false if a batch must be sent
+// flush sends what is in the buffer now. It is false if a batch must be sent
 // again later. One flush runs at a time: the goroutine's, then Close's.
+//
+// Events that come in while it sends wait for the next flush. Otherwise a busy
+// process would send without end, a few events at a time, and never check its
+// callers.
 func (r *UsageReporter) flush(ctx context.Context) bool {
 	defer r.logDropped()
+	r.mu.Lock()
+	waiting := len(r.events)
+	r.mu.Unlock()
 	for {
 		r.mu.Lock()
-		if r.pending == nil {
+		if r.pending == nil && waiting > 0 {
 			r.pending = r.nextBatchLocked()
+			waiting -= r.batchSize
 		}
 		b := r.pending
 		r.mu.Unlock()
@@ -441,42 +601,61 @@ func (r *UsageReporter) nextBatchLocked() *batch {
 	r.events = r.events[n:]
 	var b bytes.Buffer
 	b.WriteString(`{"events":[`)
-	b.Write(bytes.Join(events, []byte(",")))
+	for i, event := range events {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(event.json)
+	}
 	b.WriteString(`]}`)
-	return &batch{key: uuid4(), body: b.Bytes(), count: n}
+	return &batch{key: uuid4(), body: b.Bytes(), events: events}
+}
+
+func (r *UsageReporter) settle(events []buffered) {
+	for _, event := range events {
+		r.standings.settle(event.caller, event.cost)
+	}
 }
 
 // send sends one batch. It is true when the batch is done with: kept by keelie, or dropped.
 func (r *UsageReporter) send(ctx context.Context, b *batch) bool {
+	count := len(b.events)
 	header := http.Header{"Content-Type": {"application/json"}, "Idempotency-Key": {b.key}}
 	resp, err := sendTo(ctx, r.keelie, http.MethodPost, UsagePath, header, b.body)
 	if err != nil {
-		logx.Warn("apiable.usage_not_sent", "events", b.count, "error", errorName(err))
+		logx.Warn("apiable.usage_not_sent", "events", count, "error", errorName(err))
 		return false
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode
 	if status >= 200 && status <= 299 {
-		drain(resp.Body)
-		logx.Debug("apiable.usage_sent", "events", b.count)
+		logx.Debug("apiable.usage_sent", "events", count)
+		answer, err := readBody(resp.Body)
+		// First the events, then the answer, which has them taken off already.
+		r.settle(b.events)
+		if err == nil {
+			r.standings.read(answer, time.Now(), nil)
+		}
 		return true
 	}
 	if status == 401 || status == 409 {
 		drain(resp.Body)
 		b.refused++
 		if b.refused >= MaxRefusedSends {
-			logx.Warn("apiable.usage_dropped", "events", b.count, "reason", "refused", "status", status)
+			logx.Warn("apiable.usage_dropped", "events", count, "reason", "refused", "status", status)
+			r.settle(b.events)
 			return true
 		}
-		logx.Warn("apiable.usage_not_sent", "events", b.count, "status", status)
+		logx.Warn("apiable.usage_not_sent", "events", count, "status", status)
 		return false
 	}
 	if status == 408 || status == 429 || status >= 500 {
 		drain(resp.Body)
-		logx.Warn("apiable.usage_not_sent", "events", b.count, "status", status)
+		logx.Warn("apiable.usage_not_sent", "events", count, "status", status)
 		return false
 	}
-	logx.Warn("apiable.usage_dropped", "events", b.count, "status", status, "type", problemType(resp.Body))
+	logx.Warn("apiable.usage_dropped", "events", count, "status", status, "type", problemType(resp.Body))
+	r.settle(b.events)
 	return true
 }
 

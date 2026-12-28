@@ -8,6 +8,11 @@
 // WWW-Authenticate: Bearer error="invalid_token", resource_metadata="...". The
 // answer is the same for every reason. The reason goes to your log only.
 //
+// A guard that has the process's UsageReporter also refuses a caller with
+// nothing left to spend, before your handler runs: 402, with the reason. Never
+// 401, which makes a client fetch a new token and try again. A revoked
+// credential gets the 401 of a token that does not verify.
+//
 //   - [TokenGuard], for a REST API. It checks the token and puts the claims in
 //     the request's context, where [ClaimsFrom] reads them.
 //   - [ScopeGuard], on each route of a REST API. It checks the scope of the route.
@@ -27,6 +32,7 @@ package nethttp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -35,6 +41,7 @@ import (
 	"strings"
 
 	keelie "github.com/apiable/keelie-sdk/go"
+	"github.com/apiable/keelie-sdk/go/internal/logx"
 )
 
 type claimsKey struct{}
@@ -53,13 +60,48 @@ func WithClaims(ctx context.Context, claims *keelie.Claims) context.Context {
 	return context.WithValue(ctx, claimsKey{}, claims)
 }
 
+// GuardOption is an option of [TokenGuard].
+type GuardOption func(*stop)
+
+// WithStop makes the guard refuse a caller that has nothing left to spend, with
+// 402 and the reason. reporter is the process's one usage reporter. billingURL
+// is your page where a Consumer buys credits: the refusal names it. It may be "".
+//
+// The guard refuses such a caller on every route: middleware around the router
+// cannot see which of them are free.
+func WithStop(reporter *keelie.UsageReporter, billingURL string) GuardOption {
+	return func(s *stop) { *s = stop{reporter: reporter, billingURL: billingURL} }
+}
+
+// stop is who says that a caller has nothing left, and where it can pay.
+type stop struct {
+	reporter   *keelie.UsageReporter
+	billingURL string
+}
+
+// told is what the refusal of a stopped caller tells it, beside the detail.
+type told struct {
+	Reason     keelie.StopReason `json:"reason"`
+	BillingURL string            `json:"billing_url,omitempty"`
+}
+
+// stopDetail is what a refused caller reads. It names no number: the Consumer
+// sees those at the Provider.
+var stopDetail = map[keelie.StopReason]string{
+	keelie.StopCredits:              "There are no credits left. Buy credits, then try again.",
+	keelie.StopSpendLimit:           "The usage limit of this month is reached. Raise the limit, or wait for the next month.",
+	keelie.StopSubscriptionInactive: "The subscription is not active.",
+	keelie.StopCredentialRevoked:    "The credential is revoked.",
+}
+
 // TokenGuard is the REST middleware: it checks the token, and gives the claims
 // to your routes.
 //
-//	guard, err := nethttp.TokenGuard(verifier, metadata)
+//	guard, err := nethttp.TokenGuard(verifier, metadata, nethttp.WithStop(reporter, billingURL))
 //	http.ListenAndServe(":3000", guard(mux))
 //
-// A route reads the claims with [ClaimsFrom].
+// A route reads the claims with [ClaimsFrom]. Without [WithStop], the guard
+// refuses nobody for their credits.
 //
 // It does not check the scope. Middleware around the router runs before the
 // router picks a route, so it cannot see the route's template. Put
@@ -73,8 +115,26 @@ func WithClaims(ctx context.Context, claims *keelie.Claims) context.Context {
 // The verifier's audience must be the resource of the metadata, and the
 // verifier's issuer must be the authorization server of the metadata, or it is
 // an error.
-func TokenGuard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMetadata) (func(http.Handler) http.Handler, error) {
-	return guard(verifier, metadata, func(claims *keelie.Claims, w http.ResponseWriter, r *http.Request, next http.Handler) {
+func TokenGuard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMetadata, options ...GuardOption) (func(http.Handler) http.Handler, error) {
+	var s stop
+	for _, option := range options {
+		option(&s)
+	}
+	return guard(verifier, metadata, s.reporter, func(claims *keelie.Claims, stopped keelie.StopReason, w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if stopped != "" {
+			// Marshal cannot fail: every member is a string or a number.
+			problem, _ := json.Marshal(struct {
+				Title  string `json:"title"`
+				Status int    `json:"status"`
+				Detail string `json:"detail"`
+				told
+			}{"Payment required", http.StatusPaymentRequired, stopDetail[stopped], told{stopped, s.billingURL}})
+			respond(w, r, http.StatusPaymentRequired, http.Header{
+				"Content-Type":  {"application/problem+json"},
+				"Cache-Control": {"no-store"},
+			}, problem)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(WithClaims(r.Context(), claims)))
 	})
 }
@@ -172,7 +232,8 @@ func AICatalog(catalog *keelie.AICatalog) func(http.Handler) http.Handler {
 	}
 }
 
-type handleFunc func(claims *keelie.Claims, w http.ResponseWriter, r *http.Request, next http.Handler)
+// handleFunc serves a request whose token verified. stopped says why its caller may not spend.
+type handleFunc func(claims *keelie.Claims, stopped keelie.StopReason, w http.ResponseWriter, r *http.Request, next http.Handler)
 
 // guard is the part every guard shares. A guard adds only what it does with the claims.
 //
@@ -185,7 +246,7 @@ type handleFunc func(claims *keelie.Claims, w http.ResponseWriter, r *http.Reque
 // The verifier's issuer must be the authorization server of the metadata, too.
 // The agent gets its token from the issuer the metadata names. A verifier of
 // another issuer would refuse every such token.
-func guard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMetadata, handle handleFunc) (func(http.Handler) http.Handler, error) {
+func guard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMetadata, reporter *keelie.UsageReporter, handle handleFunc) (func(http.Handler) http.Handler, error) {
 	if verifier.Audience() != metadata.Resource() {
 		return nil, fmt.Errorf("keelie: the verifier's audience %q is not the resource %q: give both the same value",
 			verifier.Audience(), metadata.Resource())
@@ -219,7 +280,18 @@ func guard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMet
 				respond(w, r, http.StatusUnauthorized, http.Header{"Www-Authenticate": {refusal}}, nil)
 				return
 			}
-			handle(claims, w, r, next)
+			var stopped keelie.StopReason
+			if reporter != nil {
+				stopped = reporter.Stopped(claims)
+			}
+			if stopped != "" {
+				logx.Info("apiable.caller_stopped", "reason", string(stopped), "client_id", claims.AZP)
+			}
+			if stopped == keelie.StopCredentialRevoked {
+				respond(w, r, http.StatusUnauthorized, http.Header{"Www-Authenticate": {refusal}}, nil)
+				return
+			}
+			handle(claims, stopped, w, r, next)
 		})
 	}, nil
 }
