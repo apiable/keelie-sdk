@@ -20,13 +20,16 @@ So the time a Consumer keeps working during an outage is the time left on their 
 | Consumer | During an outage |
 |---|---|
 | Large balance | Every call succeeds while their token lives. |
-| Balance reaches zero during the outage | Calls succeed, then stop when the token expires. |
+| Balance reaches zero during the outage | Calls succeed, then stop when the token expires. With the Python SDK's stop, calls can stop at zero in the first minute. |
 | Delinquent before the outage | Their token is short. Every call is refused once it expires. |
 | Never seen | Every call is refused. They have no token. |
 
-The SDK holds no balance and no count. Every copy of your application reads the same token, and
-reports usage after the call. keelie limits what a Consumer can spend past their balance through
-the token lifetime and the 5-second report interval.
+Every copy of your application reads the same token, and reports usage after the call. The token
+lifetime limits what a Consumer can spend past their balance.
+
+The Python SDK limits it further. While keelie answers, it counts down the credits of each caller in
+memory, and [refuses a call at zero](python.md#stop-a-caller-that-has-nothing-left-to-spend). The
+other SDKs hold no balance and no count yet.
 
 ## The issuer is down
 
@@ -64,6 +67,10 @@ Nothing on the request path changes. Only the background work waits.
 - **A batch that keelie refuses with `401` or `409`.** The SDK sends it 5 times in all. Then it
   drops the batch with the log line `apiable.usage_dropped reason=refused`, so later batches are
   not blocked. A revoked or wrong SDK credential causes this. Check the credential.
+- **The stop at zero credits (Python).** 60 seconds after keelie's last answer, the SDK stops
+  refusing callers for their credits. They are served until their token expires. A Consumer who
+  paid during the outage is not locked out. The log says `apiable.standings_not_read` or
+  `apiable.usage_not_sent`. The stop is back with keelie's next answer.
 - **The AI Catalog.** The SDK serves its copy for 60 seconds at most. After that, both catalog
   paths answer `503` with `Retry-After: 10`, until keelie answers again.
 
