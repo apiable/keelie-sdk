@@ -99,7 +99,7 @@ $app->get('/v1/orders/{id}', function (Request $request, Response $response, arr
     return $response->withHeader('Content-Type', 'application/json');
 })->add(new ScopeGuard($scopes, $metadata, $responses, '/v1/orders/{id}'));
 
-$app->add(new TokenGuard($verifier, $metadata, $responses));
+$app->add(new TokenGuard($verifier, $metadata, $responses, $reporter));
 $app->run();
 ```
 
@@ -107,7 +107,9 @@ What each line does:
 
 - `TokenGuard` checks the token of every request under your address. It refuses a missing or bad
   token with `401`, before Slim routes the request, and puts the claims in the request attribute
-  `keelie.claims`. `TokenGuard::claims($request)` reads them.
+  `keelie.claims`. `TokenGuard::claims($request)` reads them. With `$reporter`, it also refuses a
+  Consumer who has nothing left to spend, with `402`. See
+  [the stop](#stop-a-caller-that-has-nothing-left-to-spend).
 - `ScopeGuard` refuses a token that does not carry the scope of the route, with `403`.
 - `$reporter->record` puts one usage event in memory and returns at once. The events go to keelie
   after the response (see [Usage under PHP-FPM](#usage-under-php-fpm)). `credits` is what the call
@@ -115,8 +117,9 @@ What each line does:
   agent's client. On a credential's token it is `null`.
 - `$cache` is a PSR-16 cache, here APCu through `symfony/cache`. The processes of PHP-FPM share the
   key set, the token of your SDK credential and the AI Catalog through it. They also share a failed
-  usage report, so that they do not each wait on a keelie that is down. Any PSR-16 cache fits, such
-  as Redis. Without a cache, each request fetches the key set again.
+  usage report, so that they do not each wait on a keelie that is down, and what each caller has left
+  to spend. Any PSR-16 cache fits, such as Redis. Without a cache, each request fetches the key set
+  again, and nobody is stopped.
 
 **Give `TokenGuard` the path as your API's address names it.** The guard compares the path of the
 request with the path of `resource`. A proxy that strips a prefix, or a Slim base path, changes the
@@ -160,7 +163,8 @@ send at shutdown off, and call `$reporter->close()` yourself.
 RoadRunner, Swoole, FrankenPHP in worker mode and Laravel Octane serve many requests in one
 process. There, call `$reporter->flushIfDue()` after each response. It sends a full batch at once,
 the other events after 5 seconds, and a failed batch again after 5 seconds, with the same
-idempotency key. Call `$reporter->close()` when the worker stops.
+idempotency key. It also asks keelie what a new or a stopped caller has left. Call
+`$reporter->close()` when the worker stops.
 
 ## Laravel and Symfony
 
@@ -178,6 +182,7 @@ use Keelie\ProtectedResourceMetadata;
 use Keelie\ScopeMap;
 use Keelie\TokenRejected;
 use Keelie\TokenVerifier;
+use Keelie\UsageReporter;
 use Symfony\Component\HttpFoundation\Response;
 
 final class KeelieGuard
@@ -186,6 +191,7 @@ final class KeelieGuard
         private TokenVerifier $verifier,
         private ProtectedResourceMetadata $metadata,
         private ScopeMap $scopes,
+        private UsageReporter $reporter,
     ) {
     }
 
@@ -202,6 +208,9 @@ final class KeelieGuard
             return response('', 401, ['WWW-Authenticate' => $this->metadata->challenge('invalid_token')]);
         } catch (InsufficientScope) {
             return response('', 403, ['WWW-Authenticate' => $this->metadata->challenge('insufficient_scope')]);
+        }
+        if ($this->reporter->stopped($claims) !== null) {
+            return response('', 402);
         }
         $request->attributes->set('keelie.claims', $claims);
 
@@ -228,6 +237,7 @@ In Symfony, make the same calls in a listener of the `kernel.request` event.
 | Tell an agent where to get a token (RFC 9728) | `Keelie\ProtectedResourceMetadata`, served by each guard |
 | Serve your AI Catalog | `Keelie\AiCatalog`, and `Keelie\Middleware\AiCatalogMiddleware` |
 | Report usage, and charge an outcome once | `Keelie\UsageReporter` |
+| Stop a caller that has nothing left to spend | `UsageReporter` and the guards. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Talk to keelie with your SDK credential | `Keelie\SdkCredential` |
 
 Each middleware takes a PSR-17 response factory, to build the answers it gives itself. Slim gives
@@ -340,15 +350,24 @@ only itself, and a route matches only itself. Answer `InsufficientScope` with `4
 ## `Keelie\Middleware\TokenGuard`
 
 ```php
-$app->add(new TokenGuard($verifier, $metadata, $responseFactory));
+$app->add(new TokenGuard(
+    $verifier,
+    $metadata,
+    $responseFactory,
+    reporter: $reporter,
+    billingUrl: 'https://portal.example.com/billing',
+));
 ```
+
+`$reporter` and `$billingUrl` are optional. `$billingUrl` is your page where a Consumer buys credits.
 
 | Request | Answer |
 |---|---|
 | `GET` or `HEAD` of the metadata address | `200`, the metadata. No token is needed. |
 | No Bearer token, or two `Authorization` headers | `401`, `WWW-Authenticate: Bearer resource_metadata="..."`. Two headers are refused because your app could read the other one. |
 | A token that does not verify | `401`, `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`, an empty body. The same answer for every reason. |
-| A token that verifies | Your app, with the claims in the request attribute `keelie.claims`. |
+| A caller that has nothing left to spend, with `$reporter` | `402`, with the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
+| Any other token that verifies | Your app, with the claims in the request attribute `keelie.claims`. |
 | A path outside your address | Your app, untouched. |
 | A CORS preflight: `OPTIONS` with an `Origin` and an `Access-Control-Request-Method` header, and no method override header | Your app, untouched. Your CORS middleware answers it. |
 | Any other `OPTIONS` | A token is needed, as for every other method. |
@@ -402,6 +421,7 @@ $app->add(new McpGuard(
     tools: ['classify' => 'classify:run'],
     reporter: $reporter,
     maxBodyBytes: 4 * 1024 * 1024,
+    billingUrl: 'https://portal.example.com/billing',
 ));
 ```
 
@@ -411,6 +431,7 @@ $app->add(new McpGuard(
 | `$tools` | Each tool name and the one scope it requires. A tool that is not here is refused. |
 | `$reporter` | The process's one `UsageReporter`. |
 | `$maxBodyBytes` | The largest body it reads. 4 MiB. |
+| `$billingUrl` | Your page where a Consumer buys credits. Optional. |
 
 Give the MCP endpoint itself as the `resource` of the metadata, such as
 `https://api.example.com/mcp`. Add it before any middleware that parses the body.
@@ -421,6 +442,7 @@ It answers as the Python `McpGuard` does:
 |---|---|
 | A `tools/call` whose tool's scope the token carries | Your server. One `tool_call` event is recorded when your server returns a `2xx` response. |
 | A `tools/call` whose tool's scope the token lacks, or that is not mapped | `403`, JSON-RPC `-31001`, `WWW-Authenticate: Bearer error="insufficient_scope"`. The answer does not name the scope. |
+| A `tools/call` of a caller that has nothing left to spend | `402`, JSON-RPC `-31002`. `data` holds the reason. See [the stop](#stop-a-caller-that-has-nothing-left-to-spend). |
 | Any other JSON-RPC method | Your server, with no scope check. |
 | A body that is not UTF-8 JSON, or is nested too deeply | `400`, `-32700` |
 | A batch (an array), a body that is not an object, a key given twice, or a `tools/call` with no `id` | `400`, `-32600` |
@@ -479,8 +501,9 @@ new UsageReporter(
 ```
 
 Make one reporter for the process. `$cache` is a PSR-16 cache that the processes of your app share.
-It holds one key, `keelie.usage_backoff`, for 5 seconds after a failed send. Give each app its own
-cache, or its own prefix in a shared one.
+It holds `keelie.usage_backoff` and `keelie.standings_backoff` for 5 seconds after a failed call to
+keelie. It holds what each caller has left for 60 seconds, under a key that starts with
+`keelie.standing.`. Give each app its own cache, or its own prefix in a shared one.
 
 ### `$reporter->record(string $clientId, string $capabilityKey, ...): void`
 
@@ -506,7 +529,8 @@ other SDKs make, so one outcome reported from two languages is still charged onc
 ### `$reporter->flushIfDue(): void`
 
 For a worker that serves many requests. Sends a full batch, events older than one interval, and a
-failed batch one interval after it failed. It never throws.
+failed batch one interval after it failed. It then asks keelie about the callers in question. It
+never throws.
 
 ### `$reporter->flush(): void`
 
@@ -525,6 +549,42 @@ As in Python. A network error, a `401`, `408`, `409`, `429` or a `5xx` keeps the
 sent again after one interval with the same `Idempotency-Key` and the same body. Any other answer
 drops it, with a log line. When the buffer is full, the oldest event goes. Under PHP-FPM, a batch
 that fails at the end of the request is dropped (see [Usage under PHP-FPM](#usage-under-php-fpm)).
+
+## Stop a caller that has nothing left to spend
+
+A Consumer can use all their credits, or reach the usage limit of the month, long before their token
+expires. Give your guard the reporter, and pass `credits` to `record()`. The guard then answers
+`402` with the reason, and your route does not run. After a top-up, a higher limit or a new month,
+the calls work again within seconds.
+
+```php
+$app->add(new TokenGuard($verifier, $metadata, $responses, $reporter, 'https://portal.example.com/billing'));
+```
+
+The SDK never asks keelie while a request waits. So the first calls of a new caller pass, and calls
+that run at the same time can go below zero. The [Python
+reference](python.md#stop-a-caller-that-has-nothing-left-to-spend) lists the answers, the reasons
+and these limits. They are the same here.
+
+**Under PHP-FPM, the stop needs the `$cache` of the reporter.** Each request starts with empty
+memory, so the processes share keelie's answers through the cache. Without one, nobody is stopped.
+The SDK asks keelie about a new or a stopped caller after the response, so:
+
+- The first call after a top-up can still be refused. The call after it works.
+- A request knows only keelie's last answer. It does not see the calls that run beside it, until they
+  end and report their use.
+
+In a worker, call `$reporter->flushIfDue()` after each response, or keelie is never asked.
+
+### `$reporter->stopped(Claims $claims): ?StopReason`
+
+Why the call of this token must be refused, or `null`. It makes no network call and never throws.
+The guards call it for you. Call it yourself when you verify tokens in your own code, or to keep
+your free routes open: leave the reporter out of the guard, and check it in the routes that cost
+credits.
+
+With a `$cache`, it reads one key of it. `Keelie\StopReason` is an enum: `Credits`, `SpendLimit`,
+`SubscriptionInactive` or `CredentialRevoked`. Its `value` is the reason in the answer.
 
 ## `Keelie\SdkCredential`
 
@@ -580,6 +640,8 @@ Keelie\Log::setLogger($logger);
 | `apiable.key_skipped` | warning | The SDK could not load one key of the set, or the key is under 2048 bits. The rest of the set loads. |
 | `apiable.cache_failed` | warning | A read or a write of your PSR-16 cache failed. The SDK goes on without it. |
 | `apiable.mcp_refused` | info | `McpGuard` refused a request. |
+| `apiable.caller_stopped reason=...` | info | A guard refused a caller that has nothing left to spend. It names the client of the token. |
+| `apiable.standings_not_read` | warning | keelie did not say what callers have left. The SDK stops nobody new until it answers. |
 | `apiable.usage_event_invalid reason=...` | warning | `record` left out an event that keelie would refuse. |
 | `apiable.usage_sent` | debug | keelie took a batch. |
 | `apiable.usage_not_sent` | warning | A batch failed and waits for a retry. |
@@ -615,7 +677,7 @@ key, or with `exp` in the past.
 | Claim types | `UUID`, `frozenset`, `datetime` | `string` (lowercase with hyphens), `list<string>`, `DateTimeImmutable` in UTC |
 | Status | Strings, such as `"connected"` | The enum `Keelie\Status`, whose `value` is the Python string |
 | Talking to keelie | An `httpx.AsyncClient` with the quickstart's `SdkCredential` | `Keelie\SdkCredential`, in the package |
-| State between requests | One process holds it | Under PHP-FPM, a PSR-16 cache you give. Without it, each request fetches the key set again. |
+| State between requests | One process holds it | Under PHP-FPM, a PSR-16 cache you give. Without it, each request fetches the key set again, and the stop does not work. |
 | Background work | An asyncio task. `start()` in the lifespan, `await aclose()` at shutdown | None. Under PHP-FPM the events go when the request ends, after the response. In a worker, `flushIfDue()` after each response. |
 | A batch that fails | Sent again after one interval | The same in a worker. Under PHP-FPM, dropped when the request ends, with a log line. With a cache, the other processes drop their events for one interval and do not wait on keelie. |
 | The send at shutdown | `await aclose()` waits up to 10 seconds | Under PHP-FPM, 2 seconds at most, after the response. Under another server API, the client waits for it. |

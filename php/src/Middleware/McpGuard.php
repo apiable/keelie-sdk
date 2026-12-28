@@ -14,6 +14,7 @@ use Keelie\Internal\Responses;
 use Keelie\Log;
 use Keelie\ProtectedResourceMetadata;
 use Keelie\ScopeMap;
+use Keelie\StopReason;
 use Keelie\TokenVerifier;
 use Keelie\UsageReporter;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -52,6 +53,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  *   batches in 2025-06-18.
  * - 400, -32602: a `tools/call` whose `params.name` is not a string.
  * - 413, -32600: the body is larger than `$maxBodyBytes`.
+ * - 402, -31002: a `tools/call` of a caller that has nothing left to spend. `data`
+ *   holds the `reason`, and your `$billingUrl` when you gave one. Other methods pass.
  * - 403, -31001, with `WWW-Authenticate: Bearer error="insufficient_scope"`: the
  *   token does not carry the tool's scope. The answer does not name the scope, on
  *   purpose: an unmapped tool and an unscoped tool look the same.
@@ -69,8 +72,9 @@ final class McpGuard extends Guard
     private const PARSE_ERROR = -32700;
     private const INVALID_REQUEST = -32600;
     private const INVALID_PARAMS = -32602;
-    /** An application code: MCP keeps -32000 to -32099 for itself. */
+    // Application codes: MCP keeps -32000 to -32099 for itself.
     private const INSUFFICIENT_SCOPE = -31001;
+    private const PAYMENT_REQUIRED = -31002;
 
     private readonly ScopeMap $scopes;
     private readonly string $scopeRefusal;
@@ -79,6 +83,7 @@ final class McpGuard extends Guard
      * @param array<string, string> $tools each tool name and the one scope it requires,
      *                                     such as `['get_order' => 'orders:read']`
      * @param UsageReporter $reporter the process's one usage reporter
+     * @param string|null $billingUrl your page where a Consumer buys credits
      */
     public function __construct(
         TokenVerifier $verifier,
@@ -88,8 +93,9 @@ final class McpGuard extends Guard
         array $tools,
         private readonly UsageReporter $reporter,
         private readonly int $maxBodyBytes = self::MAX_BODY_BYTES,
+        ?string $billingUrl = null,
     ) {
-        parent::__construct($verifier, $metadata, $responses);
+        parent::__construct($verifier, $metadata, $responses, $reporter, $billingUrl);
         $pairs = [];
         foreach ($tools as $name => $scope) {
             $pairs[] = [self::TOOLS_CALL, (string) $name, $scope];
@@ -100,6 +106,7 @@ final class McpGuard extends Guard
 
     protected function handle(
         Claims $claims,
+        ?StopReason $stopped,
         ServerRequestInterface $request,
         RequestHandlerInterface $handler,
     ): ResponseInterface {
@@ -145,6 +152,9 @@ final class McpGuard extends Guard
                     'WWW-Authenticate' => $this->scopeRefusal,
                 ]);
             }
+            if ($stopped !== null) {
+                return $this->error(402, $id, self::PAYMENT_REQUIRED, $stopped->detail(), data: $this->told($stopped));
+            }
             $tool = $name;
         }
 
@@ -179,12 +189,21 @@ final class McpGuard extends Guard
         return $body;
     }
 
-    /** @param array<string, string> $headers */
-    private function error(int $status, string|int|null $id, int $code, string $message, array $headers = []): ResponseInterface
-    {
+    /**
+     * @param array<string, string> $headers
+     * @param array<string, string>|null $data
+     */
+    private function error(
+        int $status,
+        string|int|null $id,
+        int $code,
+        string $message,
+        array $headers = [],
+        ?array $data = null,
+    ): ResponseInterface {
         Log::info("apiable.mcp_refused status={$status} code={$code}");
         $body = json_encode(
-            ['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => $code, 'message' => $message]],
+            ['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => $code, 'message' => $message] + ($data === null ? [] : ['data' => $data])],
             JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
         );
 
