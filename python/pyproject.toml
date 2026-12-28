@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "keelie-sdk"
-version = "0.0.3"
-description = "Placeholder for the Keelie SDK, by Apiable. Token checks, scopes and usage reports for your API, off the request path."
+version = "0.1.0"
+description = "The Keelie SDK, by Apiable. Token checks, scopes and usage reports for your API, off the request path."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "Apache-2.0"
@@ -13,7 +13,7 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Apiable", email = "hello@apiable.io" }]
 keywords = ["fastapi", "api", "monetization", "metering", "oauth2", "jwt"]
 classifiers = [
-  "Development Status :: 1 - Planning",
+  "Development Status :: 4 - Beta",
   "Framework :: FastAPI",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
@@ -26,7 +26,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://apiable.io"
-Documentation = "https://apiable.io/docs"
+Documentation = "https://github.com/apiable/keelie-sdk/blob/main/docs/python.md"
 Source = "https://github.com/apiable/keelie-sdk"
 
 [tool.hatch.build.targets.wheel]

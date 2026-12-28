@@ -3,12 +3,12 @@
 **Keelie by Apiable.** You, the Provider, install this library in your own API to sell it. It checks
 tokens and scopes inside your own process, and it reports usage.
 
-> **Status: in development. The code here is not released, and it has no stable API yet.**
-> The first release is for Python and any ASGI framework, such as FastAPI. A Node package for
+> **Status: the Python SDK is released, for any ASGI framework, such as FastAPI:
+> `pip install keelie-sdk`.** Its API can still change before `1.0`. A Node package for
 > Express, in `node/`, a Go module, with `net/http` middleware, in `go/`, a Ruby gem, for any
 > Rack app with a scope check for Rails, in `ruby/`, a .NET package for ASP.NET Core, in
-> `dotnet/`, and a PHP package with PSR-15 middleware, in `php/`, are in development beside it.
-> Other languages follow.
+> `dotnet/`, and a PHP package with PSR-15 middleware, in `php/`, are in development beside it,
+> and not released. Other languages follow.
 > Everything that ships is published here, under the Apache License 2.0, so that you can read what
 > runs in your process instead of taking our word for it.
 
@@ -52,7 +52,7 @@ with each keelie release.
 
 | Folder | What it holds |
 |---|---|
-| [`python/`](python/) | The Python package `keelie-sdk`, imported as `apiable`. On PyPI today it is a placeholder that reserves the name. |
+| [`python/`](python/) | The Python package `keelie-sdk`, imported as `apiable`. Released on [PyPI](https://pypi.org/project/keelie-sdk/). |
 | [`node/`](node/) | The Node package `keelie`, with adapters for Express. Not released; the name is held on npm. |
 | [`go/`](go/) | The Go module `github.com/apiable/keelie-sdk/go`. Not tagged yet. |
 | [`ruby/`](ruby/) | The Ruby gem `keelie`. Not on RubyGems yet. |

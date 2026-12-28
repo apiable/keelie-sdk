@@ -6,7 +6,7 @@ its arguments, its return value and its errors. To start, read the [quickstart](
 | Resource | Location |
 |---|---|
 | Source | [`python/`](../python/) in this repository |
-| Package | [`keelie-sdk` on PyPI](https://pypi.org/project/keelie-sdk/). Not released yet. You import it as `apiable`. |
+| Package | [`keelie-sdk` on PyPI](https://pypi.org/project/keelie-sdk/). You import it as `apiable`. |
 | Python | 3.9 or later |
 | Dependencies | `httpx`, `pyjwt[crypto]` |
 | Frameworks | Any ASGI framework: FastAPI, Starlette and others |
