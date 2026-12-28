@@ -1939,6 +1939,17 @@
         "title": "LedgerPage",
         "type": "object"
       },
+      "LimitedBy": {
+        "description": "What sets `credits_left`.",
+        "enum": [
+          "credits",
+          "spend_limit",
+          "subscription_inactive",
+          "credential_revoked"
+        ],
+        "title": "LimitedBy",
+        "type": "string"
+      },
       "MemberRead": {
         "description": "One membership: a staff user of the realm `keelie-staff`, bound to one Provider.",
         "properties": {
@@ -2160,7 +2171,7 @@
           },
           "sdk_credential": {
             "$ref": "#/components/schemas/IssuedCredential",
-            "description": "The credential for the SDK. It carries `usage:write` and `products:read` only: it reports usage and reads the AI Catalog. Give the SDK this one, never the admin credential. The secret is in this response only.",
+            "description": "The credential for the SDK. It carries `usage:write` and `products:read` only: it reports usage, reads what a caller may still spend, and reads the AI Catalog. Give the SDK this one, never the admin credential. The secret is in this response only.",
             "examples": [
               {
                 "client_id": "01a0c35ea80371e6af8c18efd0a1b2c3",
@@ -6458,13 +6469,71 @@
             ],
             "title": "Duplicates",
             "type": "integer"
+          },
+          "standings": {
+            "description": "How much each caller of the batch may still spend, after this batch. Read fresh on every answer, also on a replayed one.",
+            "examples": [
+              [
+                {
+                  "client_id": "https://agent.example/oauth/client.json",
+                  "consumer_id": "01a01e21-6f52-71ff-b46c-fd1e9cc41d93",
+                  "credits_left": "1200",
+                  "limited_by": "credits",
+                  "subscription_id": "01a01e21-6f52-71ff-b46c-fd287c75b37a"
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/UsageStandingRead"
+            },
+            "title": "Standings",
+            "type": "array"
           }
         },
         "required": [
           "accepted",
-          "duplicates"
+          "duplicates",
+          "standings"
         ],
         "title": "UsageAccepted",
+        "type": "object"
+      },
+      "UsageCaller": {
+        "additionalProperties": false,
+        "description": "Who makes a call, as the token names it.",
+        "properties": {
+          "client_id": {
+            "description": "The credential of the caller: the `azp` of the token.",
+            "examples": [
+              "01a01e2161f271b0bdc3f01d766425fd"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "consumer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `consumer_id` of the token, on a token for a person. Absent otherwise.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1e9cc41d93"
+            ],
+            "title": "Consumer Id"
+          }
+        },
+        "required": [
+          "client_id"
+        ],
+        "title": "UsageCaller",
         "type": "object"
       },
       "UsageCounterPage": {
@@ -6748,6 +6817,151 @@
           "events"
         ],
         "title": "UsageReport",
+        "type": "object"
+      },
+      "UsageStandingRead": {
+        "description": "How much a caller may still spend, for the SDK. The SDK counts it down with each call, and\nrefuses the next call at `0`.",
+        "properties": {
+          "client_id": {
+            "description": "The credential of the caller: the `azp` of the token.",
+            "examples": [
+              "01a01e2161f271b0bdc3f01d766425fd"
+            ],
+            "title": "Client Id",
+            "type": "string"
+          },
+          "consumer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Consumer of a token for a person: its `consumer_id`. `null` for a Consumer's own credential.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1e9cc41d93"
+            ],
+            "title": "Consumer Id"
+          },
+          "credits_left": {
+            "anyOf": [
+              {
+                "description": "A number of credits, as a decimal string.",
+                "examples": [
+                  "10.5"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The credits the caller may still spend now: the lower of the balance and what is left of the spend limit this month. Never below `0`. At `0`, refuse the call: the next token would be refused too. `null` when nothing limits the caller.",
+            "examples": [
+              "1200"
+            ],
+            "title": "Credits Left"
+          },
+          "limited_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LimitedBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What sets `credits_left`. `credits` is the balance. `spend_limit` is the lower of the Consumer's `spend_cap` and the plan's `cost_ceiling`. `subscription_inactive`: the subscription is canceled, suspended, not approved yet, or its fee is not paid. `credential_revoked`: the credential is revoked. With the last two, `credits_left` is `0`. `null` when nothing limits the caller.",
+            "examples": [
+              "credits"
+            ]
+          },
+          "subscription_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The subscription whose credits the caller spends. Callers with the same one share `credits_left`. `null` when a Consumer has no subscription that can spend.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd287c75b37a"
+            ],
+            "title": "Subscription Id"
+          }
+        },
+        "required": [
+          "client_id",
+          "consumer_id",
+          "subscription_id",
+          "credits_left",
+          "limited_by"
+        ],
+        "title": "UsageStandingRead",
+        "type": "object"
+      },
+      "UsageStandings": {
+        "description": "How much each caller may still spend.",
+        "properties": {
+          "standings": {
+            "description": "One for each caller keelie knows, in the order they came. A caller that is not one of the Provider's is left out.",
+            "examples": [
+              [
+                {
+                  "client_id": "https://agent.example/oauth/client.json",
+                  "consumer_id": "01a01e21-6f52-71ff-b46c-fd1e9cc41d93",
+                  "credits_left": "1200",
+                  "limited_by": "credits",
+                  "subscription_id": "01a01e21-6f52-71ff-b46c-fd287c75b37a"
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/UsageStandingRead"
+            },
+            "title": "Standings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "standings"
+        ],
+        "title": "UsageStandings",
+        "type": "object"
+      },
+      "UsageStandingsCheck": {
+        "additionalProperties": false,
+        "description": "The callers to read.",
+        "properties": {
+          "callers": {
+            "description": "The callers, from 1 to 1000.",
+            "examples": [
+              [
+                {
+                  "client_id": "01a01e2161f271b0bdc3f01d766425fd"
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/UsageCaller"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Callers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "callers"
+        ],
+        "title": "UsageStandingsCheck",
         "type": "object"
       },
       "UsageUnit": {
@@ -16135,7 +16349,7 @@
                 }
               }
             },
-            "description": "How many events keelie kept, and how many it had already."
+            "description": "How many events keelie kept, how many it had already, and how much each caller may still spend."
           },
           "401": {
             "content": {
@@ -16175,7 +16389,7 @@
                 }
               }
             },
-            "description": "The body is not valid, an event names a credential the Provider does not have, an agent's event names no Consumer of the Provider with exactly one live subscription, a Consumer's own credential's event names a Consumer, an event's `ts` is out of the window, the batch would take a balance or a counter past the largest value keelie keeps, the `Idempotency-Key` is missing, or the key was used for a different request. `type` says which. Nothing was kept."
+            "description": "The body is not valid, an event names a credential the Provider does not have, an agent's event names no Consumer of the Provider with exactly one live subscription (or, with none live, one that was live before), a Consumer's own credential's event names a Consumer, an event's `ts` is out of the window, the batch would take a balance or a counter past the largest value keelie keeps, the `Idempotency-Key` is missing, or the key was used for a different request. `type` says which. Nothing was kept."
           },
           "500": {
             "content": {
@@ -16206,6 +16420,118 @@
           }
         ],
         "summary": "Report usage",
+        "tags": [
+          "Usage"
+        ]
+      }
+    },
+    "/usage-standings:check": {
+      "post": {
+        "description": "A read, sent as `POST` because the callers do not fit in a URI. It changes nothing.\n\n`POST /usage-events:report` answers the same for the callers of its batch. Ask here for a caller\nthat reports nothing: one the SDK sees for the first time, and one it refuses now, which may\nhave bought credits since.",
+        "operationId": "checkUsageStandings",
+        "parameters": [
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "one_caller": {
+                  "summary": "The SDK asks about one credential",
+                  "value": {
+                    "callers": [
+                      {
+                        "client_id": "01a01e2161f271b0bdc3f01d766425fd"
+                      }
+                    ]
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/UsageStandingsCheck"
+              }
+            }
+          },
+          "description": "The callers to read.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageStandings"
+                }
+              }
+            },
+            "description": "How much each caller may still spend."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "usage:write"
+            ]
+          }
+        ],
+        "summary": "Read how much callers may still spend",
         "tags": [
           "Usage"
         ]
