@@ -2672,7 +2672,7 @@
                 "type": "null"
               }
             ],
-            "description": "The Provider's logo, shown only on its own active auth domain. An `https` URL on port 443, with a host name, no userinfo and no fragment. Null removes it.",
+            "description": "The Provider's logo, shown only on its own active auth domain, on a white card at most 220 by 48 pixels. Use a logo that a person can see on white. An `https` URL on port 443, with a host name, no userinfo and no fragment. Null removes it.",
             "examples": [
               "https://portal-labs.example/logo.svg"
             ],
@@ -2688,7 +2688,7 @@
                 "type": "null"
               }
             ],
-            "description": "The main colour on the Provider's own domain, as `#rrggbb` in lowercase. Null removes it.",
+            "description": "The main colour on the Provider's own domain, as `#rrggbb` in lowercase. It fills the button, whose text is black or white, whichever is easier to read. A light tint of it is the page's background. Null removes it.",
             "examples": [
               "#0b5fff"
             ],
@@ -2704,7 +2704,7 @@
                 "type": "null"
               }
             ],
-            "description": "The second colour on the Provider's own domain, as `#rrggbb` in lowercase. Null removes it.",
+            "description": "The second colour on the Provider's own domain, as `#rrggbb` in lowercase. The button gets it under the pointer. Null removes it.",
             "examples": [
               "#003399"
             ],
@@ -9047,6 +9047,7 @@
         ]
       },
       "patch": {
+        "description": "Sets the brand that a Consumer's person sees when they let an agent act for them: the logo and two colours. keelie stores it on any plan. It shows only while the Provider's own auth domain is active, a feature of Growth and above: `:verify-auth-domain`, then `:activate-auth-domain`. While the domain is active, a change shows at once.",
         "operationId": "updateOrg",
         "parameters": [
           {
