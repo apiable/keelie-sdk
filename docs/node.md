@@ -5,8 +5,7 @@ does what the Python package does, by the same rules: it checks each token insid
 process, checks the scope of each route or tool, and reports usage in batches, after the response.
 Your requests never pass through Apiable.
 
-> **Status: in development, not released.** The package name `keelie` is held on npm, with no code
-> in it yet. Until it is released, build it from this repository (see [Install](#install)).
+> **Status: released.** The API can still change before `1.0`.
 
 The [quickstart](quickstart.md) covers signup and registering your API's address. Those steps are
 the same in every language. This page starts at step 3, with Node.
@@ -14,9 +13,7 @@ the same in every language. This page starts at step 3, with Node.
 ## Install
 
 ```bash
-git clone https://github.com/apiable/keelie-sdk
-cd keelie-sdk/node && npm install && npm run build && npm pack
-npm install /path/to/keelie-sdk/node/keelie-0.0.2.tgz   # in your API's folder
+npm install keelie
 ```
 
 `keelie` is an ES module. From CommonJS, `require("keelie")` works on Node 22.12 and later.
@@ -311,6 +308,25 @@ It answers as the Python `McpGuard` does:
 | A CORS preflight, as for `tokenGuard` | Your server, with no token. Your CORS middleware answers it. |
 | Any other method, also an `OPTIONS` that is not a preflight | `405`, `Allow: GET, POST, DELETE` |
 
+**The guard does not charge credits.** The event it records counts the call, and has no `credits`.
+In a tool that costs credits, record the cost yourself. Without it, a caller's balance never falls,
+and the stop never comes. Make the server for each request, so that the tool has the claims of its
+own call:
+
+```ts
+app.post("/mcp", async (req, res) => {
+  const claims = req.keelieClaims!;
+  const server = new McpServer({ name: "product-classifier", version: "1.0.0" });
+  server.registerTool("classify", { description: "Classify a product" }, async () => {
+    reporter.record(claims.azp, "classify", { credits: 1, consumerId: claims.consumerId });
+    return { content: [{ type: "text", text: "Apparel > Shoes" }] };
+  });
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, req.body);
+});
+```
+
 If a body parser has already read the body, the guard reads `req.body` as it found it, and can no
 longer tell a key given twice.
 
@@ -441,6 +457,7 @@ credits.
 
 ```ts
 sdkCredential({ keelieUrl, tokenUrl, clientId, clientSecret, timeoutSeconds?: 10 }): KeelieFetch
+sdkCredential({ keelieUrl, tokenUrl, clientId, keyPair, timeoutSeconds?: 10 }): KeelieFetch
 ```
 
 Sends each request to keelie with a token of your SDK credential. It mints the token with the
@@ -450,6 +467,36 @@ secret or the token on to another address. A redirect fails the request.
 `keelieUrl` and `tokenUrl` must be `https`, because the secret and the token go there. Plain `http`
 is taken only for a loopback host. Another value throws `TypeError`.
 This is what the Python quickstart's `SdkCredential` class does; in Node it is part of the package.
+
+A mint that the token endpoint refuses is named in the log line of what failed, such as
+`apiable.usage_not_sent events=2 error=TokenStatus401` after the credential is revoked.
+
+### Sign in with a key pair instead of a secret
+
+With a key pair, your application holds no secret of keelie. Make the key and the credential as in
+the [quickstart](quickstart.md#sign-in-with-a-key-pair-instead-of-a-secret). Then give `keyPair` in
+place of `clientSecret`:
+
+```ts
+const keelie = sdkCredential({
+  keelieUrl: env("KEELIE_URL"),
+  tokenUrl: env("KEELIE_TOKEN_URL"),
+  clientId: env("KEELIE_SDK_CLIENT_ID"),
+  keyPair: {
+    privateKey: readFileSync(env("KEELIE_SDK_KEY_FILE"), "utf8"),
+    audience: env("KEELIE_SDK_AUDIENCE"),
+  },
+});
+```
+
+| Field | Value |
+|---|---|
+| `privateKey` | The private key as PEM text: EC P-256, or RSA of 2048 bits or more. |
+| `audience` | The `issuer` of the realm of `tokenUrl`, as its discovery document names it. |
+| `kid` | The `kid` of the public key you gave keelie. `k1` unless you set another. |
+
+Each mint signs a new assertion that is valid for 60 seconds. Both `clientSecret` and `keyPair`,
+neither of them, or a key of another kind throws `TypeError`.
 
 ---
 

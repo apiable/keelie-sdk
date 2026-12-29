@@ -1,5 +1,5 @@
 /**
- * The Keelie SDK, by Apiable. In development, not released.
+ * The Keelie SDK, by Apiable.
  *
  * Source: https://github.com/apiable/keelie-sdk
  *
@@ -14,7 +14,7 @@
  */
 
 export { AiCatalog, type AiCatalogOptions, type CatalogAnswer } from "./catalog.js";
-export { sdkCredential, type KeelieFetch, type SdkCredentialOptions } from "./credential.js";
+export { sdkCredential, type KeelieFetch, type SdkCredentialOptions, type SdkKeyPair } from "./credential.js";
 export {
   ProtectedResourceMetadata,
   bearerToken,
@@ -40,4 +40,4 @@ export {
   type UsageReporterOptions,
 } from "./usage.js";
 
-export const VERSION = "0.0.2";
+export const VERSION = "0.1.0";

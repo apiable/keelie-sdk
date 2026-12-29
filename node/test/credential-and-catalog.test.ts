@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { describe, it } from "node:test";
+
+import { jwtVerify } from "jose";
 
 import { AiCatalog } from "../src/catalog.js";
 import { sdkCredential, type KeelieFetch } from "../src/credential.js";
@@ -7,6 +10,8 @@ import { ProtectedResourceMetadata } from "../src/discovery.js";
 import type { Fetch } from "../src/keys.js";
 import { setLogger } from "../src/log.js";
 import { Clock, ISSUER, RESOURCE, listen } from "./support.js";
+
+const pemOf = (key: KeyObject): string => key.export({ type: "pkcs8", format: "pem" }).toString();
 
 describe("sdkCredential", () => {
   it("mints a token once, sends it, and mints again on a 401", async () => {
@@ -68,6 +73,64 @@ describe("sdkCredential", () => {
     );
   });
 
+  it("signs in with a key pair: a new assertion for each mint, and no secret", async () => {
+    for (const [alg, pair] of [
+      ["ES256", generateKeyPairSync("ec", { namedCurve: "P-256" })],
+      ["RS256", generateKeyPairSync("rsa", { modulusLength: 2048 })],
+    ] as const) {
+      const forms: URLSearchParams[] = [];
+      const keelie = sdkCredential({
+        keelieUrl: "https://keelie.example",
+        tokenUrl: "https://issuer.example.com/token",
+        clientId: "sdk",
+        keyPair: { privateKey: pemOf(pair.privateKey), audience: ISSUER, ...(alg === "RS256" ? { kid: "k2" } : {}) },
+        fetch: async (url, init) => {
+          if (url !== "https://issuer.example.com/token") return new Response(null, { status: 401 });
+          forms.push(new URLSearchParams(String(init?.body)));
+          return Response.json({ access_token: "token", expires_in: 300 });
+        },
+      });
+      await keelie("/ai-catalog"); // The 401 mints a second time.
+      assert.equal(forms.length, 2);
+      const ids = new Set<unknown>();
+      for (const form of forms) {
+        assert.equal(form.get("client_id"), "sdk");
+        assert.equal(form.has("client_secret"), false);
+        assert.equal(form.get("client_assertion_type"), "urn:ietf:params:oauth:client-assertion-type:jwt-bearer");
+        const { payload, protectedHeader } = await jwtVerify(
+          form.get("client_assertion")!,
+          pair.publicKey,
+          { issuer: "sdk", subject: "sdk", audience: ISSUER, algorithms: [alg] },
+        );
+        assert.deepEqual(protectedHeader, { alg, kid: alg === "RS256" ? "k2" : "k1", typ: "JWT" });
+        assert.equal(payload.exp! - payload.iat!, 60);
+        ids.add(payload.jti);
+      }
+      assert.equal(ids.size, 2);
+    }
+  });
+
+  it("refuses a key pair it cannot sign with, and never quotes the key", () => {
+    const base = { keelieUrl: "https://keelie.example", tokenUrl: "https://issuer.example.com/token", clientId: "sdk" };
+    const good = pemOf(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);
+    const p384 = pemOf(generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey);
+    const small = pemOf(generateKeyPairSync("rsa", { modulusLength: 1024 }).privateKey);
+    for (const options of [
+      {},
+      { clientSecret: "s3cret", keyPair: { privateKey: good, audience: ISSUER } },
+      { keyPair: { privateKey: good, audience: "" } },
+      { keyPair: { privateKey: p384, audience: ISSUER } },
+      { keyPair: { privateKey: small, audience: ISSUER } },
+      { keyPair: { privateKey: "not-a-key", audience: ISSUER } },
+    ]) {
+      assert.throws(
+        () => sdkCredential({ ...base, ...options }),
+        (error: Error) => error instanceof TypeError && !error.message.includes("not-a-key"),
+      );
+    }
+    assert.doesNotThrow(() => sdkCredential({ ...base, keyPair: { privateKey: good, audience: ISSUER } }));
+  });
+
   it("fails when the token endpoint refuses", async () => {
     const keelie = sdkCredential({
       keelieUrl: "https://keelie.example",
@@ -76,7 +139,7 @@ describe("sdkCredential", () => {
       clientSecret: "wrong",
       fetch: async () => new Response(null, { status: 401 }),
     });
-    await assert.rejects(keelie("/ai-catalog"));
+    await assert.rejects(keelie("/ai-catalog"), { name: "TokenStatus401" });
   });
 
   it("never follows a redirect, so the secret and the token stay with the addresses given", async () => {

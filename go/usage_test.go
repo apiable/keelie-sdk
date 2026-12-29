@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -324,14 +325,44 @@ func TestCloseSendsWhatIsLeftAndRecordsNothingAfter(t *testing.T) {
 	}
 }
 
-func TestCloseSendsABatchThatWasOnItsWayWithItsKey(t *testing.T) {
-	keelie := &fakeKeelie{hang: true}
+func TestCloseWaitsForABatchOnItsWayAndDoesNotSendItTwice(t *testing.T) {
+	lines := captureLog(t)
+	keelie := &fakeKeelie{}
+	release := make(chan struct{})
+	slow := KeelieFunc(func(ctx context.Context, method, path string, header http.Header, body []byte) (*http.Response, error) {
+		resp, err := keelie.Send(ctx, method, path, header, body)
+		if keelie.count() > 1 {
+			return resp, err
+		}
+		select {
+		case <-release:
+			return resp, err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	r := newReporter(t, slow, &UsageReporterOptions{BatchSize: 1, FlushInterval: time.Minute})
+	r.Record(Event{ClientID: "client", CapabilityKey: "GET /a"})
+	until(t, func() bool { return keelie.count() == 1 }) // on its way
+	r.Record(Event{ClientID: "client", CapabilityKey: "GET /b"})
+	time.AfterFunc(50*time.Millisecond, func() { close(release) })
+	r.Close(context.Background())
+	sent := keelie.batches()
+	if len(sent) != 2 || sent[0].key == sent[1].key || sent[1].events[0]["capability_key"] != "GET /b" {
+		t.Fatalf("sent %v", sent)
+	}
+	for _, line := range lines.All() {
+		if !strings.HasPrefix(line, "apiable.usage_sent") {
+			t.Fatalf("log %q", line)
+		}
+	}
+}
+
+func TestCloseSendsABatchAgainThatFailedOnItsWayWithItsKey(t *testing.T) {
+	keelie := &fakeKeelie{answers: []int{0}}
 	r := newReporter(t, keelie, &UsageReporterOptions{BatchSize: 1, FlushInterval: time.Minute})
 	r.Record(Event{ClientID: "client", CapabilityKey: "GET /a"})
-	until(t, func() bool { return keelie.count() == 1 }) // on its way, and never answered
-	keelie.mu.Lock()
-	keelie.hang = false
-	keelie.mu.Unlock()
+	until(t, func() bool { return keelie.count() == 1 })
 	r.Close(context.Background())
 	sent := keelie.batches()
 	if len(sent) != 2 || sent[0].key != sent[1].key || sent[0].body != sent[1].body {
@@ -353,7 +384,7 @@ func TestCloseGivesUpAfterItsTimeoutAndCountsWhatIsLost(t *testing.T) {
 	if time.Since(start) > time.Second {
 		t.Fatal("Close waited past its timeout")
 	}
-	if !lines.Has("apiable.usage_dropped events=1 reason=closed") {
+	if !lines.Has("apiable.usage_unconfirmed events=1 reason=closed") {
 		t.Fatalf("log %q", lines.All())
 	}
 }

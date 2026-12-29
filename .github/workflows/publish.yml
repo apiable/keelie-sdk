@@ -1,22 +1,26 @@
 name: publish
 
-# Publishes the Python package `keelie-sdk` to PyPI through trusted publishing (OIDC). No PyPI
-# token is stored anywhere. PyPI trusts this file by name, in the environment `pypi`, so do not
-# rename either.
+# Publishes the Python package `keelie-sdk` to PyPI and the Node package `keelie` to npm, through
+# trusted publishing (OIDC). No registry token is stored anywhere. PyPI trusts this file by name, in
+# the environment `pypi`, and npm trusts it in the environment `npm`, so do not rename any of them.
 #
-# Release: set `version` in python/pyproject.toml, merge, then push the tag `python/v<version>`.
-# The tag names the package, because each package in this repository has its own version. The Go
-# module in go/ needs tags of the form `go/v<version>` for the same reason.
+# Release Python: set `version` in python/pyproject.toml, merge, then push the tag
+# `python/v<version>`. Release Node: set `version` with `npm version --no-git-tag-version` in node/,
+# merge, then push the tag `node/v<version>`. The tag names the package, because each package in
+# this repository has its own version. The Go module in go/ needs no job: its tag `go/v<version>` is
+# the release.
 on:
   push:
     tags:
       - "python/v*"
+      - "node/v*"
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: startsWith(github.ref_name, 'python/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -61,3 +65,60 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@v1.14.3
+
+  build-node:
+    if: startsWith(github.ref_name, 'node/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: node
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: The tag matches the version in package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "node/v$version" ]; then
+            echo "::error::The tag $TAG does not match the version $version in node/package.json."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: The exported VERSION matches it too
+        run: node -e 'import("keelie").then((k) => process.exit(k.VERSION === require("./package.json").version ? 0 : 1))'
+      - run: npm pack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: node/keelie-*.tgz
+          if-no-files-found: error
+
+  # Trusted publishing needs npm 11.5.1 or later, and Node 24 brings it. npm adds the provenance.
+  npm:
+    needs: build-node
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/keelie
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: dist/
+      - run: npm publish ./dist/keelie-*.tgz --access public

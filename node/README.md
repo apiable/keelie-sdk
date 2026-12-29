@@ -1,7 +1,10 @@
 # keelie
 
-**In development. The Keelie SDK for Node, by Apiable, is not released yet.** The name `keelie` on
-npm is held, with no code in it yet.
+**The Keelie SDK for Node, by Apiable.** You, the Provider, install it in your own API to sell it.
+
+```bash
+npm install keelie
+```
 
 ## What it is
 
@@ -24,12 +27,12 @@ app.get("/v1/orders/:orderId", scopeGuard(scopes, metadata), handler);
 
 ## Status
 
-In development. Node 22.12 or later.
+Released. The API can still change before `1.0`. Node 22.12 or later.
 
 Documentation: the [quickstart](https://github.com/apiable/keelie-sdk/blob/main/docs/quickstart.md)
 for signup, and the [Node reference](https://github.com/apiable/keelie-sdk/blob/main/docs/node.md).
 
-Source: <https://github.com/apiable/keelie-sdk>. Progress and early access: <https://apiable.io>.
+Source: <https://github.com/apiable/keelie-sdk>.
 
 ## Develop
 
