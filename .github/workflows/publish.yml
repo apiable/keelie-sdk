@@ -233,8 +233,8 @@ jobs:
           path: dotnet/dist/*.nupkg
           if-no-files-found: error
 
-  # NuGet gives a key for one hour in exchange for the OIDC token. NUGET_USER is the profile name,
-  # not a secret, of the nuget.org account that made the trusted publishing policy.
+  # NuGet gives a key for one hour in exchange for the OIDC token. `user` is the public profile name
+  # of the nuget.org account that made the trusted publishing policy.
   nuget:
     needs: build-dotnet
     runs-on: ubuntu-latest
@@ -255,7 +255,7 @@ jobs:
       - uses: NuGet/login@v1.2.0
         id: login
         with:
-          user: ${{ vars.NUGET_USER }}
+          user: allan.knabe
       # Keelie first: Keelie.AspNetCore depends on it.
       - env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
