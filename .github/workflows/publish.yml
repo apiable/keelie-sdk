@@ -93,7 +93,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: The exported VERSION matches it too
-        run: node -e 'import("keelie").then((k) => process.exit(k.VERSION === require("./package.json").version ? 0 : 1))'
+        run: |
+          node -e 'import("keelie").then((k) => process.exit(k.VERSION === require("./package.json").version ? 0 : 1))'
       - run: npm pack
       - uses: actions/upload-artifact@v7
         with:
