@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keelie;
 
 use Keelie\Internal\PyText;
+use Keelie\Internal\SecureUrl;
 
 /**
  * The RFC 9728 metadata of your API, and the challenge that points to it.
@@ -47,6 +48,7 @@ final class ProtectedResourceMetadata
      *                         lowercase host, no user, query, fragment or final slash
      * @param string $authorizationServer the issuer, the same value you give TokenVerifier.
      *                                    It is one issuer: an agent uses the first and does not try a second.
+     *                                    Plain http is taken only for a loopback host, for local development.
      * @param list<string>|null $scopesSupported published only if you give it
      *
      * @throws \InvalidArgumentException for a value that breaks these rules
@@ -54,7 +56,7 @@ final class ProtectedResourceMetadata
     public function __construct(string $resource, string $authorizationServer, ?array $scopesSupported = null)
     {
         [$netloc, $resourcePath] = self::httpsUrl('resource', $resource);
-        self::httpsUrl('authorizationServer', $authorizationServer);
+        self::httpsUrl('authorizationServer', $authorizationServer, loopbackHttp: true);
         $this->resource = $resource;
         // The well-known name goes between the host and the path (RFC 9728 section 3.1).
         $this->prefix = in_array($resourcePath, ['', '/'], true) ? '' : rtrim($resourcePath, '/');
@@ -119,13 +121,15 @@ final class ProtectedResourceMetadata
      * The host part and the path of `$value`, if it is an https URL with a host and
      * no user, query, fragment or final slash.
      *
+     * With `$loopbackHttp`, plain http is taken too, on a loopback host only.
+     *
      * The scheme and the host must be lowercase: an uppercase one is refused, not
      * folded. keelie stores your `resource` with the same rule and puts it into
      * `aud` exactly, so the value here and the `aud` of a token compare equal.
      *
      * @return array{string, string}
      */
-    private static function httpsUrl(string $name, string $value): array
+    private static function httpsUrl(string $name, string $value, bool $loopbackHttp = false): array
     {
         // Printable ASCII with no space, quote or backslash: the URL goes inside a
         // quoted string of the header, as it is.
@@ -135,10 +139,11 @@ final class ProtectedResourceMetadata
         $shape = new \InvalidArgumentException(
             "{$name} must be https, with a host, no user, query, fragment or final slash: " . json_encode($value)
         );
-        if (strncasecmp($value, 'https://', 8) !== 0 || str_contains($value, '?') || str_contains($value, '#')) {
+        $scheme = $loopbackHttp && strncasecmp($value, 'http://', 7) === 0 ? 'http://' : 'https://';
+        if (strncasecmp($value, $scheme, strlen($scheme)) !== 0 || str_contains($value, '?') || str_contains($value, '#')) {
             throw $shape;
         }
-        $rest = substr($value, 8);
+        $rest = substr($value, strlen($scheme));
         $slash = strpos($rest, '/');
         $netloc = $slash === false ? $rest : substr($rest, 0, $slash);
         $path = $slash === false ? '' : substr($rest, $slash);
@@ -162,7 +167,7 @@ final class ProtectedResourceMetadata
             $host = $colon === false ? $netloc : substr($netloc, 0, $colon);
             $port = $colon === false ? null : substr($netloc, $colon + 1);
         }
-        if ($host === '' || $host === '[]') {
+        if ($host === '' || $host === '[]' || ($scheme === 'http://' && !SecureUrl::isLoopback($host))) {
             throw $shape;
         }
         if ($port !== null && $port !== '' && !(ctype_digit($port) && (int) $port <= 65535)) {
@@ -171,7 +176,7 @@ final class ProtectedResourceMetadata
         if (!in_array($path, ['', '/'], true) && str_ends_with($path, '/')) {
             throw $shape;
         }
-        if (!str_starts_with($value, 'https://') || $netloc !== strtolower($netloc)) {
+        if (!str_starts_with($value, $scheme) || $netloc !== strtolower($netloc)) {
             throw new \InvalidArgumentException("{$name} must have a lowercase scheme and host: " . json_encode($value));
         }
 

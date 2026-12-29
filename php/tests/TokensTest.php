@@ -119,6 +119,70 @@ final class TokensTest extends TestCase
         self::assertSame(3, $issuer->count());
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function insecureUrls(): iterable
+    {
+        yield 'http' => ['http://issuer.example.com/realms/a'];
+        yield 'a host that starts like loopback' => ['http://localhost.example.com/realms/a'];
+        yield 'an address that starts like loopback' => ['http://127.0.0.1.example.com/realms/a'];
+        yield 'loopback as the user' => ['http://localhost@issuer.example.com/realms/a'];
+        yield 'loopback as the user and its password' => ['http://localhost:80@issuer.example.com/realms/a'];
+        yield 'a backslash' => ['http://localhost\\@issuer.example.com/realms/a'];
+        yield 'another scheme' => ['ftp://issuer.example.com/realms/a'];
+        yield 'no scheme' => ['issuer.example.com/realms/a'];
+        yield 'no host' => ['https:///realms/a'];
+        yield 'a user' => ['https://user@issuer.example.com/realms/a'];
+        yield 'a space' => ['https://issuer.example.com/realms/a b'];
+        yield 'a final newline' => ["https://issuer.example.com/realms/a\n"];
+        yield 'empty' => [''];
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function secureUrls(): iterable
+    {
+        yield 'https' => ['https://issuer.example.com/realms/a'];
+        yield 'https with a port' => ['https://issuer.example.com:8443/realms/a'];
+        yield 'localhost' => ['http://localhost:8080/realms/a'];
+        yield 'IPv4 loopback' => ['http://127.0.0.1/realms/a'];
+        yield 'IPv6 loopback' => ['http://[::1]:8080/realms/a'];
+        yield 'uppercase localhost' => ['http://LOCALHOST:8080/realms/a'];
+    }
+
+    #[DataProvider('insecureUrls')]
+    public function testTheKeySetNeedsAnHttpsIssuer(string $issuer): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new SigningKeys($issuer);
+    }
+
+    #[DataProvider('insecureUrls')]
+    public function testTheVerifierNeedsAnHttpsIssuerAlsoWithAKeySetOfItsOwn(string $issuer): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new TokenVerifier($issuer, Support::RESOURCE, Support::ORG_ID, new SigningKeys(Support::ISSUER));
+    }
+
+    #[DataProvider('secureUrls')]
+    public function testHttpsAndLoopbackHttpIssuersAreTaken(string $issuer): void
+    {
+        self::assertSame(Status::Offline, (new TokenVerifier($issuer, Support::RESOURCE, Support::ORG_ID))->status());
+    }
+
+    public function testNoKeySetIsFetchedFromAJwksUriThatIsNotHttps(): void
+    {
+        $issuer = new FakeIssuer([Support::pair()]);
+        $issuer->jwksUri = 'http://issuer.example.com/certs';
+        $verifier = new TokenVerifier(
+            Support::ISSUER,
+            Support::RESOURCE,
+            Support::ORG_ID,
+            new SigningKeys(Support::ISSUER, $issuer),
+        );
+
+        self::assertSame('keys_unavailable', self::reason($verifier, Support::token()));
+        self::assertSame([Support::ISSUER . '/.well-known/openid-configuration'], $issuer->requests);
+    }
+
     public function testARotatedKeyIsPickedUpWithoutARestart(): void
     {
         $issuer = new FakeIssuer([Support::pair()]);

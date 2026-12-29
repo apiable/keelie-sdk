@@ -9,6 +9,7 @@ use Keelie\Http\Transport;
 use Keelie\Internal\Base64Url;
 use Keelie\Internal\Json;
 use Keelie\Internal\JsonObject;
+use Keelie\Internal\SecureUrl;
 use Psr\SimpleCache\CacheInterface;
 
 /**
@@ -29,6 +30,9 @@ use Psr\SimpleCache\CacheInterface;
  * no key is fetched from it (OpenID Connect Discovery 1.0, section 4.3). Each
  * Provider has its own realm, so each issuer has its own key set: a document of
  * another realm must never fill this one's.
+ *
+ * The issuer and the `jwks_uri` must be https. Plain http is taken only for a
+ * loopback host.
  *
  * PHP-FPM starts each request with empty memory. Give a PSR-16 `$cache`, such as
  * APCu or Redis, so that the processes share one key set and one fetch a minute.
@@ -65,6 +69,8 @@ final class SigningKeys
      * @param Transport|null $http the client the keys are fetched with
      * @param CacheInterface|null $cache shares the key set between processes
      * @param (\Closure(): float)|null $clock seconds since the epoch
+     *
+     * @throws \InvalidArgumentException for an issuer that is not https
      */
     public function __construct(
         string $issuer,
@@ -73,7 +79,7 @@ final class SigningKeys
         ?\Closure $clock = null,
         private readonly float $refreshIntervalSeconds = self::REFRESH_INTERVAL_SECONDS,
     ) {
-        $this->issuer = rtrim($issuer, '/');
+        $this->issuer = rtrim(SecureUrl::check('issuer', $issuer), '/');
         $this->http = $http ?? new CurlTransport(self::FETCH_TIMEOUT_SECONDS);
         $this->clock = $clock ?? static fn (): float => microtime(true);
         $this->cacheKey = 'keelie.keys.' . substr(hash('sha256', $this->issuer), 0, 32);
@@ -161,6 +167,11 @@ final class SigningKeys
             }
             $jwksUri = self::member($document, 'jwks_uri');
             if (!is_string($jwksUri)) {
+                throw new KeySetError('jwks_uri');
+            }
+            try {
+                SecureUrl::check('jwks_uri', $jwksUri);
+            } catch (\InvalidArgumentException) {
                 throw new KeySetError('jwks_uri');
             }
         }
