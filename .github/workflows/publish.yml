@@ -192,7 +192,11 @@ jobs:
         with:
           name: gem
           path: dist/
+      # RubyGems refuses the first push of a new gem unless it names the account that will own it.
+      # The number is the public ID of that account, not a secret.
       - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          owner: "260311"
       - run: gem push dist/keelie-*.gem
 
   build-dotnet:
