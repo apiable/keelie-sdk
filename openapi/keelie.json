@@ -2716,7 +2716,7 @@
       },
       "OwnCredentialCreate": {
         "additionalProperties": false,
-        "description": "What a Provider may send to issue a credential of its own: a public key set, and\nnothing else. The power of the credential is fixed.",
+        "description": "What a Provider may send to issue a credential of its own: what it is for, and a public\nkey set. The purpose fixes the power of the credential.",
         "properties": {
           "jwks": {
             "anyOf": [
@@ -2743,10 +2743,27 @@
                 ]
               }
             ]
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/OwnCredentialPurpose",
+            "default": "sdk",
+            "description": "`sdk` for the Provider's API: it reports usage and reads the products, and nothing else. `site` for the Provider's customer site: it manages Consumers, their subscriptions and their credentials, and reads the plans. Neither can change the Provider, its products or its plans, or issue another credential of the Provider's own.",
+            "examples": [
+              "sdk"
+            ]
           }
         },
         "title": "OwnCredentialCreate",
         "type": "object"
+      },
+      "OwnCredentialPurpose": {
+        "description": "What a Provider's own credential is for. It decides the scopes, and a caller names none.",
+        "enum": [
+          "sdk",
+          "site"
+        ],
+        "title": "OwnCredentialPurpose",
+        "type": "string"
       },
       "PlanCreate": {
         "additionalProperties": false,
@@ -9756,7 +9773,7 @@
         ]
       },
       "post": {
-        "description": "An SDK credential: it reports usage and reads the catalog, and nothing else. To rotate a credential, issue a new one, deploy it, then revoke the old one. With no body, or with no `jwks`, the credential gets a client secret. With a public key set in `jwks`, it signs in with a signed JWT and has no secret.",
+        "description": "For the SDK in the Provider's API, or for the Provider's customer site: `purpose` says which, and that fixes what it can do. With a public key set in `jwks`, it signs in with a signed JWT and has no secret. With no `jwks`, it gets a client secret. An agent always sends `jwks`: it makes the key pair in the project, keeps the private key out of git and out of the conversation, and sends the public key only. To rotate a credential, issue a new one with a new key, deploy it, then revoke the old one.",
         "operationId": "createOrgCredential",
         "parameters": [
           {
@@ -9830,6 +9847,25 @@
                 "secret": {
                   "summary": "A client secret",
                   "value": {}
+                },
+                "site": {
+                  "summary": "A key pair, for the customer site",
+                  "value": {
+                    "jwks": {
+                      "keys": [
+                        {
+                          "alg": "ES256",
+                          "crv": "P-256",
+                          "kid": "2026-11",
+                          "kty": "EC",
+                          "use": "sig",
+                          "x": "MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4",
+                          "y": "4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"
+                        }
+                      ]
+                    },
+                    "purpose": "site"
+                  }
                 }
               },
               "schema": {
@@ -9845,7 +9881,7 @@
               }
             }
           },
-          "description": "Optional. A public key set, and nothing else."
+          "description": "Optional. What it is for, and a public key set."
         },
         "responses": {
           "201": {
@@ -9856,7 +9892,7 @@
                 }
               }
             },
-            "description": "The credential. The secret is in the first response only; a replay answers `null`. A `private_key_jwt` credential has no secret.",
+            "description": "The credential. Its `client_id` goes in the settings of the API or the site. The secret is in the first response only; a replay answers `null`. A `private_key_jwt` credential has no secret.",
             "headers": {
               "Location": {
                 "description": "The new credential's path, `/orgs/{orgId}/credentials/{credentialId}`.",
@@ -9940,7 +9976,7 @@
         "security": [
           {
             "oauth2": [
-              "credentials:write"
+              "orgs:write"
             ]
           }
         ],
@@ -10217,7 +10253,7 @@
         "security": [
           {
             "oauth2": [
-              "credentials:write"
+              "orgs:write"
             ]
           }
         ],
