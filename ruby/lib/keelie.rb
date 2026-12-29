@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# The Keelie SDK, by Apiable. In development, not released.
+# The Keelie SDK, by Apiable.
 #
 # Source: https://github.com/apiable/keelie-sdk
 #
@@ -18,6 +18,17 @@ module Keelie
   # A mistake in how the SDK is set up or called, such as a scope check with no token
   # guard before it, or a token endpoint that refuses the SDK credential.
   class Error < StandardError; end
+
+  # The token endpoint refused the SDK credential, or could not answer.
+  class TokenRefused < Error
+    # The HTTP status of its answer.
+    attr_reader :status
+
+    def initialize(status)
+      @status = status
+      super("the token endpoint answered #{status}")
+    end
+  end
 end
 
 require_relative "keelie/version"
@@ -29,6 +40,7 @@ require_relative "keelie/keys"
 require_relative "keelie/tokens"
 require_relative "keelie/scopes"
 require_relative "keelie/discovery"
+require_relative "keelie/key_pair"
 require_relative "keelie/credential"
 require_relative "keelie/catalog"
 require_relative "keelie/standings"

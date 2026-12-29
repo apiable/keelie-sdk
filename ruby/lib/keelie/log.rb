@@ -31,6 +31,11 @@ module Keelie
       def debug(message) = @logger.debug(message)
       def info(message) = @logger.info(message)
       def warn(message) = @logger.warn(message)
+
+      # @api private
+      # The name of an error, for a log line. Never its message. A mint that the token
+      # endpoint refused, such as after a revoked credential, reads apart from the rest.
+      def error_name(error) = error.is_a?(TokenRefused) ? "TokenStatus#{error.status}" : error.class.name
     end
   end
 

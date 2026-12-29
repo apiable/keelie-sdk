@@ -1,6 +1,6 @@
 {
     "name": "apiable/keelie-sdk",
-    "description": "The Keelie SDK, by Apiable. In development, not released.",
+    "description": "The Keelie SDK, by Apiable. Checks tokens and scopes inside your own process, and reports usage in batches.",
     "type": "library",
     "license": "Apache-2.0",
     "keywords": [

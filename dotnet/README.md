@@ -1,7 +1,10 @@
 # Keelie
 
-**In development. The Keelie SDK for .NET, by Apiable, is not released yet.** There is nothing on
-NuGet yet.
+**The Keelie SDK for .NET, by Apiable.**
+
+```bash
+dotnet add package Keelie.AspNetCore
+```
 
 ## What it is
 
@@ -28,12 +31,12 @@ app.MapGet("/v1/orders/{orderId}", handler).RequireKeelieScope(scopes, metadata)
 
 ## Status
 
-In development. .NET 8 or .NET 10.
+Released. The API can still change before `1.0`. .NET 8 or .NET 10.
 
 Documentation: the [quickstart](https://github.com/apiable/keelie-sdk/blob/main/docs/quickstart.md)
 for signup, and the [.NET reference](https://github.com/apiable/keelie-sdk/blob/main/docs/dotnet.md).
 
-Source: <https://github.com/apiable/keelie-sdk>. Progress and early access: <https://apiable.io>.
+Source: <https://github.com/apiable/keelie-sdk>.
 
 ## Develop
 

@@ -83,7 +83,9 @@ class AdaptersTest < Minitest::Test
       calls = source.scan(/\.verify\(/).size
       expected = File.basename(path) == "rack.rb" ? 1 : 0 # Guard#call, and nothing else
       assert_equal expected, calls, "#{path} calls .verify itself"
-      refute_match(/OpenSSL|SigningKeys\.new|\.key\(/, source, "#{path} reads keys itself")
+      # key_pair.rb signs with the Provider's own key. It reads none of the issuer's.
+      own = File.basename(path) == "key_pair.rb" ? /SigningKeys|\.key\(/ : /OpenSSL|SigningKeys\.new|\.key\(/
+      refute_match(own, source, "#{path} reads keys itself")
     end
   end
 

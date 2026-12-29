@@ -13,7 +13,9 @@ module Keelie
   # on a 401. Threads that find the token stale wait on one mint.
   #
   # The SDK holds no secret of its own. Read the client id and the secret from the
-  # environment, never from source code. Never give it your admin credential.
+  # environment, never from source code. Never give it your admin credential. With a
+  # {SdkKeyPair}, there is no secret: each mint signs a new assertion with your private
+  # key.
   #
   # It answers +call(method, path, body: nil, headers: {})+ with a {Response}, where
   # +path+ is keelie's path, such as +/usage-events:report+. That is all
@@ -24,19 +26,29 @@ module Keelie
 
     # +keelie_url+ is the address of keelie (+KEELIE_URL+), +token_url+ the token
     # endpoint of keelie's issuer (+KEELIE_TOKEN_URL+), and +client_id+ and
-    # +client_secret+ the +sdk_credential+ from the signup answer. +timeout_seconds+ is
-    # how long one request to keelie, or to the token endpoint, may take in all.
+    # +client_secret+ the +sdk_credential+ from the signup answer. For a credential that
+    # has no secret, give +key_pair+, a {SdkKeyPair}, in place of +client_secret+.
+    # +timeout_seconds+ is how long one request to keelie, or to the token endpoint, may
+    # take in all.
     #
     # The secret goes to +token_url+, and the token to +keelie_url+. Both must be https,
     # or plain http on a loopback host, or ArgumentError is raised.
-    def initialize(keelie_url:, token_url:, client_id:, client_secret:, timeout_seconds: TIMEOUT_SECONDS,
-                   http: nil, clock: nil)
+    def initialize(keelie_url:, token_url:, client_id:, client_secret: nil, key_pair: nil,
+                   timeout_seconds: TIMEOUT_SECONDS, http: nil, clock: nil)
+      if client_secret.nil? == key_pair.nil?
+        raise ArgumentError, "give client_secret or key_pair, and not both"
+      end
+      unless key_pair.nil? || key_pair.is_a?(SdkKeyPair)
+        raise ArgumentError, "key_pair must be a Keelie::SdkKeyPair"
+      end
+
       @base = HTTP.secure_url!("keelie_url", keelie_url).sub(%r{/+\z}, "")
       @token_url = HTTP.secure_url!("token_url", token_url)
       @http = http || HTTP.for(timeout_seconds)
       @clock = clock || -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
-      @form = URI.encode_www_form(grant_type: "client_credentials", client_id: client_id,
-                                  client_secret: client_secret).freeze
+      @client_id = client_id
+      @client_secret = client_secret
+      @key_pair = key_pair
       @token = nil
       @expires_at = 0.0
       @lock = Mutex.new
@@ -69,10 +81,19 @@ module Keelie
       end
     end
 
+    # What proves the client: its secret, or a newly signed assertion.
+    def proof
+      return { client_secret: @client_secret } if @key_pair.nil?
+
+      { client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        client_assertion: @key_pair.assertion(@client_id) }
+    end
+
     def mint
-      response = @http.call("POST", @token_url, body: @form,
+      form = URI.encode_www_form(grant_type: "client_credentials", client_id: @client_id, **proof)
+      response = @http.call("POST", @token_url, body: form,
                                                 headers: { "Content-Type" => "application/x-www-form-urlencoded" })
-      raise Error, "the token endpoint answered #{response.status}" unless response.success?
+      raise TokenRefused, response.status unless response.success?
 
       body = StrictJSON.lenient(response.body)
       token = body["access_token"] if body.is_a?(Hash)

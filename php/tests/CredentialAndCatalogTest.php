@@ -9,9 +9,13 @@ use Keelie\Http\CurlTransport;
 use Keelie\Http\Response;
 use Keelie\Http\Transport;
 use Keelie\Http\TransportError;
+use Keelie\Internal\Base64Url;
+use Keelie\Internal\TokenRefused;
 use Keelie\Log;
 use Keelie\ProtectedResourceMetadata;
 use Keelie\SdkCredential;
+use Keelie\SdkKeyPair;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\TestCase;
 
@@ -88,6 +92,158 @@ final class CredentialAndCatalogTest extends TestCase
         $clock->now += 271;
         $credential->request('GET', '/ai-catalog');
         self::assertSame(2, $server->minted);
+    }
+
+    /** @return array<string, array{string, \OpenSSLAsymmetricKey, string}> */
+    public static function keyPairs(): array
+    {
+        return [
+            'EC P-256' => ['ES256', self::ecKey('prime256v1'), 'k1'],
+            'RSA 2048' => ['RS256', self::rsaKey(2048), 'k2'],
+        ];
+    }
+
+    #[DataProvider('keyPairs')]
+    public function testAKeyPairSignsANewAssertionForEachMintAndSendsNoSecret(string $alg, \OpenSSLAsymmetricKey $key, string $kid): void
+    {
+        $server = new FakeKeelieServer();
+        $server->keelieAnswers = [new Response(401)]; // The 401 mints a second time.
+        $clock = new Clock();
+        $credential = new SdkCredential(
+            'https://keelie.example.com',
+            'https://issuer.keelie.io/token',
+            'sdk-client',
+            http: $server,
+            clock: $clock->closure(),
+            keyPair: new SdkKeyPair(self::pem($key), Support::ISSUER, $kid),
+        );
+        self::assertSame(200, $credential->request('GET', '/ai-catalog')->status);
+
+        self::assertSame(2, $server->minted);
+        $ids = [];
+        foreach ([$server->requests[0], $server->requests[2]] as $mint) {
+            parse_str((string) $mint['body'], $form);
+            self::assertSame(['grant_type', 'client_id', 'client_assertion_type', 'client_assertion'], array_keys($form));
+            self::assertSame('urn:ietf:params:oauth:client-assertion-type:jwt-bearer', $form['client_assertion_type']);
+            [$head, $body, $signature] = explode('.', $form['client_assertion']);
+            $bytes = (string) Base64Url::decode($signature);
+            if ($alg === 'ES256') {
+                self::assertSame(64, strlen($bytes));
+                $bytes = self::der($bytes);
+            }
+            $public = openssl_pkey_get_details($key)['key'];
+            self::assertSame(1, openssl_verify("{$head}.{$body}", $bytes, $public, OPENSSL_ALGO_SHA256));
+            self::assertSame(['alg' => $alg, 'kid' => $kid, 'typ' => 'JWT'], json_decode((string) Base64Url::decode($head), true));
+            $claims = json_decode((string) Base64Url::decode($body), true);
+            self::assertSame(['sdk-client', 'sdk-client', Support::ISSUER], [$claims['iss'], $claims['sub'], $claims['aud']]);
+            self::assertSame([(int) $clock->now, 60], [$claims['iat'], $claims['exp'] - $claims['iat']]);
+            $ids[$claims['jti']] = true;
+        }
+        self::assertCount(2, $ids);
+    }
+
+    /** The r and s of a signature can be short, or start with a zero byte in DER. */
+    public function testEveryEcSignatureIsAJwtSignature(): void
+    {
+        $key = self::ecKey('prime256v1');
+        $pair = new SdkKeyPair(self::pem($key), Support::ISSUER);
+        $public = openssl_pkey_get_details($key)['key'];
+        for ($i = 0; $i < 600; $i++) {
+            $parts = explode('.', $pair->assertion('sdk-client', 1));
+            $raw = (string) Base64Url::decode($parts[2]);
+            self::assertSame(64, strlen($raw));
+            self::assertSame(1, openssl_verify("{$parts[0]}.{$parts[1]}", self::der($raw), $public, OPENSSL_ALGO_SHA256));
+        }
+    }
+
+    public function testAKeyItCannotSignWithIsRefusedAndNeverQuoted(): void
+    {
+        $good = self::ecKey('prime256v1');
+        $file = tempnam(sys_get_temp_dir(), 'key');
+        file_put_contents($file, self::pem($good));
+        $refused = [
+            'not-a-key',
+            "file://{$file}",
+            self::pem(self::ecKey('secp384r1')),
+            self::pem(self::rsaKey(1024)),
+            openssl_pkey_get_details($good)['key'],
+        ];
+        foreach ($refused as $pem) {
+            try {
+                new SdkKeyPair($pem, Support::ISSUER);
+                self::fail('a key it cannot sign with was taken');
+            } catch (\InvalidArgumentException $error) {
+                self::assertStringNotContainsString($pem, $error->getMessage());
+            }
+        }
+        unlink($file);
+        self::assertFalse(openssl_error_string());
+        $this->expectException(\InvalidArgumentException::class);
+        new SdkKeyPair(self::pem($good), '');
+    }
+
+    public function testTheCredentialTakesASecretOrAKeyPairAndNotBoth(): void
+    {
+        $pair = new SdkKeyPair(self::pem(self::ecKey('prime256v1')), Support::ISSUER);
+        foreach ([[null, null], ['s3cret', $pair]] as [$secret, $keyPair]) {
+            try {
+                new SdkCredential('https://keelie.example.com', 'https://issuer.keelie.io/token', 'sdk', $secret, keyPair: $keyPair);
+                self::fail('it was taken');
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testThePrivateKeyStaysOutOfEveryDump(): void
+    {
+        $pem = self::pem(self::ecKey('prime256v1'));
+        $pair = new SdkKeyPair($pem, Support::ISSUER);
+        ob_start();
+        var_dump($pair);
+        foreach ([(string) ob_get_clean(), print_r($pair, true), var_export($pair, true), var_export((array) $pair, true)] as $dump) {
+            self::assertStringNotContainsString(explode("\n", $pem)[1], $dump);
+            self::assertStringNotContainsString('OpenSSL', $dump);
+        }
+        $this->expectException(\LogicException::class);
+        serialize($pair);
+    }
+
+    public function testARefusedMintIsNamedInTheLog(): void
+    {
+        self::assertSame('TokenStatus401', Log::errorName(new TokenRefused(401)));
+    }
+
+    private static function ecKey(string $curve): \OpenSSLAsymmetricKey
+    {
+        return openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => $curve]) ?: throw new \RuntimeException('no key');
+    }
+
+    private static function rsaKey(int $bits): \OpenSSLAsymmetricKey
+    {
+        return openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => $bits]) ?: throw new \RuntimeException('no key');
+    }
+
+    private static function pem(\OpenSSLAsymmetricKey $key): string
+    {
+        openssl_pkey_export($key, $pem);
+
+        return $pem;
+    }
+
+    /** The r and s of a JWT signature, in the DER that OpenSSL reads. */
+    private static function der(string $raw): string
+    {
+        $der = '';
+        foreach (str_split($raw, 32) as $integer) {
+            $integer = ltrim($integer, "\0");
+            if ($integer === '' || ord($integer[0]) > 127) {
+                $integer = "\0{$integer}";
+            }
+            $der .= "\x02" . chr(strlen($integer)) . $integer;
+        }
+
+        return "\x30" . chr(strlen($der)) . $der;
     }
 
     #[DataProviderExternal(TokensTest::class, 'insecureUrls')]

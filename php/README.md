@@ -1,7 +1,10 @@
 # apiable/keelie-sdk
 
-**In development. The Keelie SDK for PHP, by Apiable, is not released yet.** The package is not on
-Packagist.
+**The Keelie SDK for PHP, by Apiable.**
+
+```bash
+composer require apiable/keelie-sdk
+```
 
 ## What it is
 
@@ -25,13 +28,15 @@ $app->add(new TokenGuard($verifier, $metadata, $responseFactory));
 
 ## Status
 
-In development. PHP 8.2 or later, with ext-curl and ext-openssl. It depends only on the PSR
+Released. The API can still change before `1.0`. PHP 8.2 or later, with ext-curl and ext-openssl. It depends only on the PSR
 interfaces: PSR-3, PSR-7, PSR-15, PSR-16 and PSR-17.
 
 Documentation: the [quickstart](https://github.com/apiable/keelie-sdk/blob/main/docs/quickstart.md)
 for signup, and the [PHP reference](https://github.com/apiable/keelie-sdk/blob/main/docs/php.md).
 
-Source: <https://github.com/apiable/keelie-sdk>. Progress and early access: <https://apiable.io>.
+Source: <https://github.com/apiable/keelie-sdk>. The code is developed
+there, in `php/`. The repository `keelie-sdk-php` is a read-only copy of that folder for Packagist, so
+please open issues and pull requests in `keelie-sdk`.
 
 ## Develop
 

@@ -6,8 +6,7 @@ what the Python package does, by the same rules: it checks each token inside you
 checks the scope of each route or tool, and reports usage in batches, after the response. Your
 requests never pass through Apiable.
 
-> **Status: in development, not released.** The gem is not on RubyGems yet. Until it is released,
-> build it from this repository (see [Install](#install)).
+> **Status: released.** The API can still change before `1.0`.
 
 The [quickstart](quickstart.md) covers signup and registering your API's address. Those steps are
 the same in every language. This page starts at step 3, with Ruby.
@@ -22,13 +21,7 @@ the same in every language. This page starts at step 3, with Ruby.
 ## Install
 
 ```bash
-git clone https://github.com/apiable/keelie-sdk
-```
-
-Then, in your API's `Gemfile`, and `bundle install`:
-
-```ruby
-gem "keelie", path: "/path/to/keelie-sdk/ruby"
+bundle add keelie
 ```
 
 ## Get started with Rails
@@ -367,6 +360,25 @@ It reads the body once, checks it, and hands the very bytes it checked to your s
 The event carries `client_id` = `azp` and the token's `consumer_id`, and no `credits`. Token
 refusals, the CORS preflight and the path rules are the same as for `TokenGuard`.
 
+**The guard does not charge credits.** The event it records counts the call, and has no `credits`.
+In a tool that costs credits, record the cost yourself. Without it, a caller's balance never falls,
+and the stop never comes. Make the server for each request, so that the tool
+has the claims of its own call:
+
+```ruby
+map("/mcp") do
+  run(lambda do |env|
+    claims = env["keelie.claims"]
+    classify = MCP::Tool.define(name: "classify", description: "Classify a product") do |**|
+      reporter.record(claims.azp, "classify", credits: 1, consumer_id: claims.consumer_id)
+      MCP::Tool::Response.new([{ type: "text", text: "Apparel > Shoes" }])
+    end
+    server = MCP::Server.new(name: "product-classifier", version: "1.0.0", tools: [classify])
+    MCP::Server::Transports::StreamableHTTPTransport.new(server, stateless: true).call(env)
+  end)
+end
+```
+
 > **Warning:** the guard counts a tool call when your server answers with an HTTP `2xx` status.
 > It does not read the answer. A JSON-RPC error, or a result with `isError: true`, inside an HTTP
 > `200` is counted as usage.
@@ -515,6 +527,7 @@ It returns `:credits`, `:spend_limit`, `:subscription_inactive` or `:credential_
 
 ```ruby
 Keelie::SdkCredential.new(keelie_url:, token_url:, client_id:, client_secret:, timeout_seconds: 10)
+Keelie::SdkCredential.new(keelie_url:, token_url:, client_id:, key_pair:, timeout_seconds: 10)
 ```
 
 Sends each request to keelie with a token of your SDK credential. It mints the token with the
@@ -528,6 +541,36 @@ user part. Plain
 `http` is accepted only on `localhost`, `127.0.0.1` or `[::1]`, for local development. Any other
 value raises `ArgumentError`. `timeout_seconds` is the time one request may take, in all: connect,
 send and the full answer.
+
+A mint that the token endpoint refuses is named in the log line of what failed, such as
+`apiable.usage_not_sent events=2 error=TokenStatus401` after the credential is revoked.
+
+### Sign in with a key pair instead of a secret
+
+With a key pair, your application holds no secret of keelie. Make the key and the credential as in
+the [quickstart](quickstart.md#sign-in-with-a-key-pair-instead-of-a-secret). Then give `key_pair:` in
+place of `client_secret:`:
+
+```ruby
+keelie = Keelie::SdkCredential.new(
+  keelie_url: ENV.fetch("KEELIE_URL"),
+  token_url: ENV.fetch("KEELIE_TOKEN_URL"),
+  client_id: ENV.fetch("KEELIE_SDK_CLIENT_ID"),
+  key_pair: Keelie::SdkKeyPair.new(
+    private_key: File.read(ENV.fetch("KEELIE_SDK_KEY_FILE")),
+    audience: ENV.fetch("KEELIE_SDK_AUDIENCE")
+  )
+)
+```
+
+| Argument | Value |
+|---|---|
+| `private_key` | The private key as PEM text: EC P-256, or RSA of 2048 bits or more. |
+| `audience` | The `issuer` of the realm of the token URL, as its discovery document names it. |
+| `key_id` | The `kid` of the public key you gave keelie. `k1` unless you set another. |
+
+Each mint signs a new assertion that is valid for 60 seconds. Both `client_secret:` and `key_pair:`,
+neither of them, or a key of another kind raises `ArgumentError`. `inspect` does not show the key.
 
 ---
 

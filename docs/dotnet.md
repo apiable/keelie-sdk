@@ -5,8 +5,7 @@ what the Python package does, by the same rules: they check each token inside yo
 check the scope of each route or tool, and report usage in batches, after the response. Your
 requests never pass through Apiable.
 
-> **Status: in development, not released.** Nothing is on NuGet yet. Until it is released, build the
-> packages from this repository (see [Install](#install)).
+> **Status: released.** The API can still change before `1.0`.
 
 The [quickstart](quickstart.md) covers signup and registering your API's address. Those steps are
 the same in every language. This page starts at step 3, with .NET.
@@ -14,7 +13,7 @@ the same in every language. This page starts at step 3, with .NET.
 | Resource | Location |
 |---|---|
 | Source | [`dotnet/`](../dotnet/) in this repository |
-| Packages | `Keelie`, the core, and `Keelie.AspNetCore`, the ASP.NET Core adapters. Not released yet. |
+| Packages | `Keelie`, the core, and `Keelie.AspNetCore`, the ASP.NET Core adapters. |
 | .NET | 8 or 10 |
 | Dependencies | `Microsoft.Extensions.Logging.Abstractions`. The adapters add the ASP.NET Core shared framework. |
 | The keelie contract | <https://raw.githubusercontent.com/apiable/keelie-sdk/contract/openapi/keelie.json>, published with each keelie release |
@@ -22,11 +21,7 @@ the same in every language. This page starts at step 3, with .NET.
 ## Install
 
 ```bash
-git clone https://github.com/apiable/keelie-sdk
-cd keelie-sdk/dotnet && dotnet pack -c Release -o ../artifacts
-# in your API's folder:
-dotnet nuget add source /path/to/keelie-sdk/artifacts --name keelie-local
-dotnet add package Keelie.AspNetCore --version 0.0.1
+dotnet add package Keelie.AspNetCore
 ```
 
 `Keelie.AspNetCore` brings `Keelie` with it.
@@ -353,8 +348,34 @@ It answers as the Python `McpGuard` does:
 | Any other method | `405`, `Allow: GET, POST, DELETE` |
 
 Token refusals are the same as for `UseKeelieTokenGuard`. The event is recorded before the body of
-the response, so a `text/event-stream` reply streams through unbuffered. It carries no credits, and
-it names `claims.ConsumerId` for you.
+the response, so a `text/event-stream` reply streams through unbuffered. It names
+`claims.ConsumerId` for you.
+
+**The guard does not charge credits.** The event it records counts the call, and has no `credits`.
+In a tool that costs credits, record the cost yourself. Without it, a caller's balance never falls,
+and the stop never comes. Read the claims of the call from the request:
+
+```csharp
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton(reporter);
+builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true).WithTools<ProductTools>();
+```
+
+```csharp
+[McpServerToolType]
+public sealed class ProductTools(IHttpContextAccessor http, UsageReporter reporter)
+{
+    [McpServerTool(Name = "classify")]
+    public string Classify()
+    {
+        var claims = http.HttpContext!.GetKeelieClaims()!;
+        reporter.Record(claims.Azp, "classify", credits: 1, consumerId: claims.ConsumerId);
+        return "Apparel > Shoes";
+    }
+}
+```
+
+`Stateless = true` serves each call in its own request, so the tool reads the claims of that call.
 
 > **Warning:** the guard counts each `tools/call` that gets an HTTP `2xx` as one tool call. It does
 > not read the body of the answer. A JSON-RPC error, or a result with `isError: true`, inside an
@@ -463,8 +484,9 @@ Starts the background task. The first `Record()` or `Stopped()` starts it too.
 
 ### `await reporter.CloseAsync(TimeSpan? timeout = null)`
 
-Stops the task and sends what is left, once. What it cannot send in `timeout` (10 seconds) is lost,
-with one log line. It never throws. `await using` calls it for you.
+Stops the task and sends what is left, once. A batch on its way finishes first. What it cannot send
+in `timeout` (10 seconds) is lost, with one log line. A batch still on its way then is logged as
+`apiable.usage_unconfirmed`: keelie can still keep it. It never throws. `await using` calls it for you.
 
 The buffer is in memory only. On a serverless platform, such as AWS Lambda or Azure Functions, call
 `CloseAsync` before each invocation ends. The platform can freeze or stop the process after the
@@ -516,6 +538,7 @@ new SdkCredential(SdkCredentialOptions options)   // a DelegatingHandler, for yo
 | `KeelieUrl` | `KEELIE_URL`. The client's base address. `https`, or `http` to a loopback host. |
 | `TokenUrl` | `KEELIE_TOKEN_URL`. `https`, or `http` to a loopback host. |
 | `ClientId`, `ClientSecret` | `sdk_credential` from the signup answer. Never your admin credential. |
+| `KeyPair` | In place of `ClientSecret`: see [below](#sign-in-with-a-key-pair-instead-of-a-secret). |
 | `Timeout` | How long a call to keelie may take, with the token it mints first. 10 seconds, as the Python quickstart's client. More than zero. |
 
 The secret and the token go over https only. `CreateClient` and `new SdkCredential` throw
@@ -545,6 +568,38 @@ builder.Services.AddHttpClient("keelie", client => client.BaseAddress = new Uri(
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
     .AddHttpMessageHandler(() => new SdkCredential(credentialOptions));
 ```
+
+With a handler of your own, set its `PooledConnectionIdleTimeout` below 5 seconds, as `CreateClient`
+does. The reporter sends every 5 seconds, and many servers close an idle connection after that time.
+A report sent on a connection that is just closing fails, and waits for the next interval.
+
+A mint that the token endpoint refuses is named in the log line of what failed, such as
+`apiable.usage_not_sent events=2 error=TokenStatus401` after the credential is revoked.
+
+### Sign in with a key pair instead of a secret
+
+With a key pair, your application holds no secret of keelie. Make the key and the credential as in
+the [quickstart](quickstart.md#sign-in-with-a-key-pair-instead-of-a-secret). Then give `KeyPair` in
+place of `ClientSecret`:
+
+```csharp
+using var keelie = SdkCredential.CreateClient(new SdkCredentialOptions
+{
+    KeelieUrl = Env("KEELIE_URL"),
+    TokenUrl = Env("KEELIE_TOKEN_URL"),
+    ClientId = Env("KEELIE_SDK_CLIENT_ID"),
+    KeyPair = new SdkKeyPair(File.ReadAllText(Env("KEELIE_SDK_KEY_FILE")), Env("KEELIE_SDK_AUDIENCE")),
+});
+```
+
+| Argument | Value |
+|---|---|
+| `privateKeyPem` | The private key as PEM text: EC P-256, or RSA of 2048 bits or more. |
+| `audience` | The `issuer` of the realm of the token URL, as its discovery document names it. |
+| `keyId` | The `kid` of the public key you gave keelie. `k1` unless you set another. |
+
+Each mint signs a new assertion that is valid for 60 seconds. Both `ClientSecret` and `KeyPair`,
+neither of them, or a key of another kind throws `ArgumentException`.
 
 ---
 
@@ -580,9 +635,11 @@ ASP.NET Core logs information by default, so the `apiable.token_rejected` lines 
 | `apiable.usage_not_sent` | Warning |
 | `apiable.usage_flush_failed` | Warning |
 | `apiable.usage_dropped` | Warning |
+| `apiable.usage_unconfirmed` | Warning |
 | `apiable.catalog_fetch_failed` | Warning |
 
-The meaning of each is in the [Python reference](python.md#logs).
+The meaning of each is in the [Python reference](python.md#logs). `apiable.usage_unconfirmed` is of
+.NET: `CloseAsync` gave up on a batch while it was on its way, so keelie can have it or not.
 
 ## Test with no network
 

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Keelie.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -489,5 +491,113 @@ public sealed class SdkCredentialTests
 
         Assert.Equal(new Uri("https://keelie.example.test"), client.BaseAddress);
         Assert.Equal(TimeSpan.FromSeconds(10), client.Timeout);
+    }
+
+    [Theory]
+    [InlineData("ES256")]
+    [InlineData("RS256")]
+    public async Task A_key_pair_signs_a_new_assertion_for_each_mint_and_sends_no_secret(string algorithm)
+    {
+        using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var rsa = RSA.Create(2048);
+        var es = algorithm == "ES256";
+        var pem = es ? ec.ExportPkcs8PrivateKeyPem() : rsa.ExportRSAPrivateKeyPem();
+        var token = new TokenEndpoint();
+        using var keelie = new HttpClient(new SdkCredential(new SdkCredentialOptions
+        {
+            KeelieUrl = "https://keelie.example.test",
+            TokenUrl = "https://issuer.example.test/token",
+            ClientId = "sdk",
+            KeyPair = es ? new SdkKeyPair(pem, Values.Issuer) : new SdkKeyPair(pem, Values.Issuer, "k2"),
+        }) { InnerHandler = token });
+
+        // The 401 mints a second time.
+        using var answer = await keelie.GetAsync(new Uri("https://keelie.example.test/ai-catalog"));
+
+        Assert.Equal(2, token.Forms.Count);
+        var ids = new HashSet<string>();
+        foreach (var form in token.Forms)
+        {
+            Assert.Equal(["client_assertion", "client_assertion_type", "client_id", "grant_type"], form.Keys.Order());
+            Assert.Equal("urn:ietf:params:oauth:client-assertion-type:jwt-bearer", form["client_assertion_type"]);
+            var parts = form["client_assertion"].Split('.');
+            var input = Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}");
+            Assert.True(es
+                ? ec.VerifyData(input, Decode(parts[2]), HashAlgorithmName.SHA256)
+                : rsa.VerifyData(input, Decode(parts[2]), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+            var header = JsonSerializer.Deserialize<Dictionary<string, string>>(Decode(parts[0]))!;
+            Assert.Equal((algorithm, es ? "k1" : "k2", "JWT"), (header["alg"], header["kid"], header["typ"]));
+            var claims = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(Decode(parts[1]))!;
+            Assert.Equal(("sdk", "sdk", Values.Issuer), (claims["iss"].GetString(), claims["sub"].GetString(), claims["aud"].GetString()));
+            Assert.Equal(60, claims["exp"].GetInt64() - claims["iat"].GetInt64());
+            Assert.InRange(claims["iat"].GetInt64(), Tokens.Now - 5, Tokens.Now);
+            ids.Add(claims["jti"].GetString()!);
+        }
+        Assert.Equal(2, ids.Count);
+    }
+
+    [Fact]
+    public void A_key_pair_takes_a_private_key_of_the_two_kinds_only_and_never_quotes_it()
+    {
+        using var p256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        using var small = RSA.Create(1024);
+        using var rsa = RSA.Create(2048);
+        string[] refused =
+        [
+            "not-a-key", p384.ExportPkcs8PrivateKeyPem(), small.ExportPkcs8PrivateKeyPem(),
+            p256.ExportSubjectPublicKeyInfoPem(), rsa.ExportSubjectPublicKeyInfoPem(),
+        ];
+        foreach (var pem in refused)
+        {
+            var error = Assert.Throws<ArgumentException>(() => new SdkKeyPair(pem, Values.Issuer));
+            Assert.Equal("privateKeyPem", error.ParamName);
+            Assert.Null(error.InnerException);
+            Assert.DoesNotContain(pem, error.Message, StringComparison.Ordinal);
+        }
+        Assert.Throws<ArgumentException>(() => new SdkKeyPair(p256.ExportECPrivateKeyPem(), ""));
+    }
+
+    [Fact]
+    public void It_takes_a_secret_or_a_key_pair_and_not_both()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var pair = new SdkKeyPair(key.ExportPkcs8PrivateKeyPem(), Values.Issuer);
+        foreach (var (secret, keyPair) in new (string?, SdkKeyPair?)[] { (null, null), ("s3cret", pair) })
+        {
+            var options = new SdkCredentialOptions
+            {
+                KeelieUrl = "https://keelie.example.test",
+                TokenUrl = "https://issuer.example.test/token",
+                ClientId = "sdk",
+                ClientSecret = secret,
+                KeyPair = keyPair,
+            };
+            Assert.Throws<ArgumentException>(() => SdkCredential.CreateClient(options));
+        }
+    }
+
+    [Fact]
+    public void A_refused_mint_is_named_in_the_log() =>
+        Assert.Equal("TokenStatus401", Log.ErrorName(new HttpRequestException("refused", null, HttpStatusCode.Unauthorized)));
+
+    private static byte[] Decode(string part) =>
+        Convert.FromBase64String(part.Replace('-', '+').Replace('_', '/').PadRight((part.Length + 3) / 4 * 4, '='));
+
+    /// <summary>A token endpoint that keeps each form it gets, and a keelie that answers 401.</summary>
+    private sealed class TokenEndpoint : HttpMessageHandler
+    {
+        public List<Dictionary<string, string>> Forms { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath != "/token")
+            {
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            Forms.Add(body.Split('&').Select(pair => pair.Split('=')).ToDictionary(pair => pair[0], pair => Uri.UnescapeDataString(pair[1])));
+            return FakeIssuer.Json(new { access_token = "token", expires_in = 300 });
+        }
     }
 }

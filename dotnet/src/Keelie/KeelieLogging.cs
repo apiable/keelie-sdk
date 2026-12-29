@@ -79,6 +79,11 @@ internal static class Log
 #pragma warning restore CA2254
     }
 
-    /// <summary>The name of an error, for a log line. Never its message.</summary>
-    internal static string ErrorName(Exception error) => error.GetType().Name;
+    /// <summary>
+    /// The name of an error, for a log line. Never its message. A mint that the token endpoint
+    /// refused, such as after a revoked credential, reads apart from the rest: only such an error
+    /// carries a status.
+    /// </summary>
+    internal static string ErrorName(Exception error) =>
+        error is HttpRequestException { StatusCode: { } status } ? $"TokenStatus{(int)status}" : error.GetType().Name;
 }

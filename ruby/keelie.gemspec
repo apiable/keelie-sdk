@@ -7,7 +7,7 @@ Gem::Specification.new do |spec|
   spec.version = Keelie::VERSION
   spec.authors = ["Apiable Oy"]
   spec.email = ["hello@apiable.io"]
-  spec.summary = "The Keelie SDK, by Apiable. In development, not released."
+  spec.summary = "The Keelie SDK, by Apiable: check tokens and scopes, and report usage."
   spec.description = "Token checks, scopes and usage reports for your API, inside your own " \
                      "process and off the request path. Rack middleware, a Rails scope check, " \
                      "and a guard for an MCP server."

@@ -83,7 +83,7 @@ module Keelie
       begin
         response = @keelie.call("GET", KEELIE_PATH)
       rescue StandardError => e
-        Log.warn("apiable.catalog_fetch_failed error=#{e.class.name}")
+        Log.warn("apiable.catalog_fetch_failed error=#{Log.error_name(e)}")
         @failed_at = @clock.call
         return nil
       end

@@ -375,7 +375,31 @@ public sealed class UsageTests : IAsyncLifetime
         await Wait.UntilAsync(() => _keelie.Requests.Count == 1);
         await reporter.CloseAsync(TimeSpan.FromMilliseconds(50));
 
-        Assert.Contains("apiable.usage_dropped events=3 reason=closed", LogCapture.Text, StringComparison.Ordinal);
+        // keelie can still keep the two on their way. The third was never sent.
+        Assert.Contains("apiable.usage_unconfirmed events=2 reason=closed", LogCapture.Text, StringComparison.Ordinal);
+        Assert.Contains("apiable.usage_dropped events=1 reason=closed", LogCapture.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Close_waits_for_the_batch_on_its_way_and_does_not_send_it_twice()
+    {
+        _keelie.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reporter = Reporter(batchSize: 2);
+
+        for (var i = 0; i < 3; i++)
+        {
+            reporter.Record(ClientId, "GET /orders");
+        }
+        await Wait.UntilAsync(() => _keelie.Requests.Count == 1);
+        var closing = reporter.CloseAsync();
+        await Task.Delay(50);
+        Assert.False(closing.IsCompleted);
+        _keelie.Hold.SetResult();
+        await closing;
+
+        Assert.Equal([2, 1], _keelie.Batches().Select(batch => batch.Count));
+        Assert.Equal(2, _keelie.Requests.Select(sent => sent.Headers["Idempotency-Key"]).Distinct().Count());
+        Assert.DoesNotContain("reason=closed", LogCapture.Text, StringComparison.Ordinal);
     }
 
     [Theory]
