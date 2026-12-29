@@ -11,6 +11,7 @@ use Keelie\Http\TransportError;
 use Keelie\Internal\Json;
 use Keelie\Internal\JsonObject;
 use Keelie\Internal\SecureUrl;
+use Keelie\Internal\TokenRefused;
 use Psr\SimpleCache\CacheInterface;
 
 /**
@@ -24,6 +25,8 @@ use Psr\SimpleCache\CacheInterface;
  *
  * The SDK holds no secret of its own. Read the client id and the secret from the
  * environment, never from source code. Never give it your admin credential.
+ * With an {@see SdkKeyPair}, there is no secret: each mint signs a new assertion
+ * with your private key.
  *
  * Both addresses must be https, because the secret and the token go there. Plain
  * http is taken only for a loopback host, for local development.
@@ -49,7 +52,7 @@ final class SdkCredential implements KeelieClient
      * The secret and the token of each credential, outside its properties, so that
      * no dump of the object shows them.
      *
-     * @var \WeakMap<self, array{secret: string, token: ?string}>|null
+     * @var \WeakMap<self, array{secret: ?string, token: ?string}>|null
      */
     private static ?\WeakMap $vault = null;
 
@@ -63,22 +66,29 @@ final class SdkCredential implements KeelieClient
      * @param string $keelieUrl the address of keelie: `KEELIE_URL`
      * @param string $tokenUrl the token endpoint of keelie's issuer: `KEELIE_TOKEN_URL`
      * @param string $clientId `sdk_credential.client_id` from the signup answer
-     * @param string $clientSecret `sdk_credential.client_secret` from the signup answer
+     * @param string|null $clientSecret `sdk_credential.client_secret` from the signup answer. Give this
+     *     or `$keyPair`, not both.
      * @param float $timeoutSeconds how long a call to keelie, or to the token endpoint, waits
      * @param (\Closure(): float)|null $clock seconds since the epoch
+     * @param SdkKeyPair|null $keyPair the key pair of a credential that has no secret
      *
-     * @throws \InvalidArgumentException for an address that is not https
+     * @throws \InvalidArgumentException for an address that is not https, and unless one of
+     *     `$clientSecret` and `$keyPair` is given
      */
     public function __construct(
         string $keelieUrl,
         private readonly string $tokenUrl,
         private readonly string $clientId,
-        #[\SensitiveParameter] string $clientSecret,
+        #[\SensitiveParameter] ?string $clientSecret = null,
         float $timeoutSeconds = self::TIMEOUT_SECONDS,
         ?Transport $http = null,
         private readonly ?CacheInterface $cache = null,
         ?\Closure $clock = null,
+        private readonly ?SdkKeyPair $keyPair = null,
     ) {
+        if (($clientSecret === null) === ($keyPair === null)) {
+            throw new \InvalidArgumentException('give clientSecret or keyPair, and not both');
+        }
         $this->base = rtrim(SecureUrl::check('keelieUrl', $keelieUrl), '/');
         SecureUrl::check('tokenUrl', $tokenUrl);
         $this->http = $http ?? new CurlTransport($timeoutSeconds);
@@ -198,19 +208,32 @@ final class SdkCredential implements KeelieClient
         return $token;
     }
 
+    /** @return array<string, string> what proves the client: its secret, or a newly signed assertion */
+    private function proof(): array
+    {
+        if ($this->keyPair === null) {
+            return ['client_secret' => (string) self::$vault[$this]['secret']];
+        }
+
+        return [
+            'client_assertion_type' => 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+            'client_assertion' => $this->keyPair->assertion($this->clientId, (int) $this->now()),
+        ];
+    }
+
     private function mint(float $now, ?float $deadline): string
     {
         $form = http_build_query([
             'grant_type' => 'client_credentials',
             'client_id' => $this->clientId,
-            'client_secret' => self::$vault[$this]['secret'],
+            ...$this->proof(),
         ], '', '&', PHP_QUERY_RFC1738);
         $response = $this->http->send('POST', $this->tokenUrl, [
             'Content-Type' => 'application/x-www-form-urlencoded',
             'Accept' => 'application/json',
         ], $form, $this->timeLeft($deadline));
         if (!$response->ok()) {
-            throw new \RuntimeException("the token endpoint answered {$response->status}");
+            throw new TokenRefused($response->status);
         }
         try {
             $body = Json::lenient($response->body);

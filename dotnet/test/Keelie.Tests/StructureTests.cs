@@ -25,7 +25,8 @@ public sealed class StructureTests
             var text = File.ReadAllText(file);
             if (!Core.Contains(name))
             {
-                Assert.False(text.Contains("RSA", StringComparison.Ordinal), $"{name} uses RSA");
+                // SdkKeyPair signs with the Provider's own key. It reads none of the issuer's.
+                Assert.False(name != "SdkKeyPair.cs" && text.Contains("RSA", StringComparison.Ordinal), $"{name} uses RSA");
                 Assert.False(text.Contains("VerifyData", StringComparison.Ordinal), $"{name} verifies a signature");
                 Assert.False(text.Contains("GetKeyAsync", StringComparison.Ordinal), $"{name} reads the key set");
             }

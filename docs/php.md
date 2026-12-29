@@ -6,19 +6,14 @@ Laravel and Symfony can call it from their own middleware. It does what the Pyth
 the same rules: it checks each token inside your own process, checks the scope of each route or
 tool, and reports usage in batches, after the response. Your requests never pass through Apiable.
 
-> **Status: in development, not released.** The package `apiable/keelie-sdk` is not on Packagist yet.
-> Until it is released, install it from this repository (see [Install](#install)).
->
-> Packagist reads `composer.json` only from the root of a repository. This package is in `php/`,
-> so a release needs a read-only repository that holds only `php/`, kept in sync from this one.
-> That repository does not exist yet.
+> **Status: released.** The API can still change before `1.0`.
 
 The [quickstart](quickstart.md) covers signup and registering your API's address. Those steps are
 the same in every language. This page starts at step 3, with PHP.
 
 | Resource | Location |
 |---|---|
-| Source | [`php/`](../php/) in this repository |
+| Source | [`php/`](../php/) in this repository. Packagist reads a copy of that folder, [`apiable/keelie-sdk-php`](https://github.com/apiable/keelie-sdk-php). |
 | PHP | 8.2 or later, with ext-curl and ext-openssl |
 | Dependencies | The PSR interfaces only: PSR-3, PSR-7, PSR-15, PSR-16 and PSR-17. It reads JWTs and JSON itself. |
 | Frameworks | Any PSR-15 framework, such as Slim 4 and Mezzio. Laravel and Symfony through the core. |
@@ -26,17 +21,7 @@ the same in every language. This page starts at step 3, with PHP.
 ## Install
 
 ```bash
-git clone https://github.com/apiable/keelie-sdk
-```
-
-Then, in your API's folder:
-
-```bash
-composer config repositories.keelie path /path/to/keelie-sdk/php
-```
-
-```bash
-composer require apiable/keelie-sdk:@dev
+composer require apiable/keelie-sdk
 ```
 
 ## Get started with Slim
@@ -468,6 +453,27 @@ It answers as the Python `McpGuard` does:
 | A request whose method override header names `POST`, such as a `GET` with `X-HTTP-Method-Override: POST` | Read as a `POST`: the body is checked. |
 | Any other method | `405`, `Allow: GET, POST, DELETE` |
 
+**The guard does not charge credits.** The event it records counts the call, and has no `credits`.
+In a tool that costs credits, record the cost yourself. Without it, a caller's balance never falls,
+and the stop never comes. With the official MCP PHP SDK, in Slim:
+
+```php
+$app->any('/mcp', function ($request) use ($reporter, $responseFactory, $streamFactory) {
+    $claims = TokenGuard::claims($request);
+    $server = Mcp\Server\Server::builder()
+        ->setServerInfo('product-classifier', '1.0.0')
+        ->setSession(new Mcp\Server\Session\FileSessionStore('/var/lib/my-api/mcp-sessions'))
+        ->addTool(function () use ($claims, $reporter): string {
+            $reporter->record($claims->azp, 'classify', credits: 1, consumerId: $claims->consumerId);
+
+            return 'Apparel > Shoes';
+        }, 'classify', description: 'Classify a product')
+        ->build();
+
+    return $server->run(new Mcp\Server\Transport\StreamableHttpTransport($request, $responseFactory, $streamFactory));
+});
+```
+
 ---
 
 ## `Keelie\ProtectedResourceMetadata`
@@ -610,10 +616,11 @@ new SdkCredential(
     string $keelieUrl,
     string $tokenUrl,
     string $clientId,
-    string $clientSecret,
+    ?string $clientSecret = null,
     float $timeoutSeconds = 10.0,
     ?Transport $http = null,
     ?CacheInterface $cache = null,
+    ?SdkKeyPair $keyPair = null,
 )
 ```
 
@@ -636,6 +643,38 @@ trace does not show them either. An `SdkCredential` cannot be cloned or serializ
 `request()` takes a last argument, `?float $timeoutSeconds`. It is the longest the whole call may
 take: a new token, the request, and a second token and request after a `401`. `UsageReporter` uses
 it to keep within its time at shutdown.
+
+A mint that the token endpoint refuses is named in the log line of what failed, such as
+`apiable.usage_not_sent events=2 error=TokenStatus401` after the credential is revoked.
+
+### Sign in with a key pair instead of a secret
+
+With a key pair, your application holds no secret of keelie. Make the key and the credential as in
+the [quickstart](quickstart.md#sign-in-with-a-key-pair-instead-of-a-secret). Then give `keyPair` in
+place of `clientSecret`:
+
+```php
+$keelie = new SdkCredential(
+    getenv('KEELIE_URL'),
+    getenv('KEELIE_TOKEN_URL'),
+    getenv('KEELIE_SDK_CLIENT_ID'),
+    cache: $cache,
+    keyPair: new SdkKeyPair(
+        file_get_contents(getenv('KEELIE_SDK_KEY_FILE')),
+        getenv('KEELIE_SDK_AUDIENCE'),
+    ),
+);
+```
+
+| Argument | Value |
+|---|---|
+| `$privateKey` | The private key as PEM text: EC P-256, or RSA of 2048 bits or more. |
+| `$audience` | The `issuer` of the realm of the token URL, as its discovery document names it. |
+| `$keyId` | The `kid` of the public key you gave keelie. `k1` unless you set another. |
+
+Each mint signs a new assertion that is valid for 60 seconds. Both `clientSecret` and `keyPair`,
+neither of them, or a key of another kind throws `InvalidArgumentException`. The key is kept out of
+dumps and stack traces, as the secret is.
 
 ---
 

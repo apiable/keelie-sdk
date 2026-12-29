@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keelie;
 
+use Keelie\Internal\TokenRefused;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -51,9 +52,17 @@ final class Log
         }
     }
 
-    /** @internal The class of an error, for a log line. Never its message. */
+    /**
+     * The class of an error, for a log line. Never its message. A mint that the token
+     * endpoint refused, such as after a revoked credential, reads apart from the rest.
+     *
+     * @internal
+     */
     public static function errorName(\Throwable $error): string
     {
+        if ($error instanceof TokenRefused) {
+            return "TokenStatus{$error->status}";
+        }
         $name = $error::class;
         $at = strrpos($name, '\\');
 

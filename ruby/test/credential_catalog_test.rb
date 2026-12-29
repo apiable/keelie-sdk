@@ -91,6 +91,71 @@ class CredentialTest < Minitest::Test
     refute_includes keelie.inspect, "s3cret"
   end
 
+  def key_pair_credential(endpoints, **pair)
+    Keelie::SdkCredential.new(keelie_url: "https://keelie.example", token_url: TOKEN_URL, client_id: "sdk",
+                              key_pair: Keelie::SdkKeyPair.new(audience: ISSUER, **pair), http: endpoints)
+  end
+
+  def test_signs_in_with_a_key_pair_a_new_assertion_for_each_mint_and_no_secret
+    [["ES256", "k1", OpenSSL::PKey::EC.generate("prime256v1"), {}],
+     ["RS256", "k2", OpenSSL::PKey::RSA.new(2048), { key_id: "k2" }]].each do |alg, kid, key, options|
+      endpoints = Endpoints.new
+      keelie = key_pair_credential(endpoints, private_key: key.private_to_pem, **options)
+      endpoints.refuse = true # The 401 mints a second time.
+      assert_equal 200, keelie.call("GET", "/ai-catalog").status
+      forms = endpoints.calls.select { _1[1] == TOKEN_URL }.map { URI.decode_www_form(_1[3]).to_h }
+      assert_equal 2, forms.size
+      ids = forms.map do |form|
+        assert_equal %w[client_assertion client_assertion_type client_id grant_type], form.keys.sort
+        assert_equal "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", form["client_assertion_type"]
+        head, body, signature = form["client_assertion"].split(".")
+        bytes = signature.tr("-_", "+/").unpack1("m")
+        if alg == "ES256"
+          assert_equal 64, bytes.bytesize
+          integers = [bytes[0, 32], bytes[32, 32]].map { OpenSSL::ASN1::Integer(OpenSSL::BN.new(_1, 2)) }
+          bytes = OpenSSL::ASN1::Sequence(integers).to_der
+        end
+        assert key.verify("SHA256", bytes, "#{head}.#{body}"), alg
+        assert_equal({ "alg" => alg, "kid" => kid, "typ" => "JWT" }, JSON.parse(head.tr("-_", "+/").unpack1("m")))
+        claims = JSON.parse(body.tr("-_", "+/").unpack1("m"))
+        assert_equal ["sdk", "sdk", ISSUER, 60], [*claims.values_at("iss", "sub", "aud"), claims["exp"] - claims["iat"]]
+        assert_in_delta Time.now.to_i, claims["iat"], 5
+        claims["jti"]
+      end
+      assert_equal 2, ids.uniq.size
+    end
+  end
+
+  def test_the_signature_of_an_assertion_is_always_64_bytes
+    short = OpenSSL::ASN1::Sequence([OpenSSL::ASN1::Integer(1), OpenSSL::ASN1::Integer(OpenSSL::BN.new("ff" * 32, 16))])
+    assert_equal ("\0" * 31) + "\x01" + ("\xFF" * 32).b, Keelie::SdkKeyPair.raw(short.to_der)
+  end
+
+  def test_refuses_a_key_it_cannot_sign_with_and_never_quotes_it
+    good = OpenSSL::PKey::EC.generate("prime256v1")
+    [nil, "not-a-key", OpenSSL::PKey::EC.generate("secp384r1").private_to_pem, OpenSSL::PKey::RSA.new(1024).private_to_pem,
+     good.public_to_pem, OpenSSL::PKey::RSA.new(2048).public_to_pem].each do |pem|
+      error = assert_raises(ArgumentError) { Keelie::SdkKeyPair.new(private_key: pem, audience: ISSUER) }
+      assert_nil error.cause
+      refute_includes error.message, pem if pem
+    end
+    ["", nil].each do |audience|
+      assert_raises(ArgumentError) { Keelie::SdkKeyPair.new(private_key: good.private_to_pem, audience: audience) }
+    end
+    pair = Keelie::SdkKeyPair.new(private_key: good.private_to_pem, audience: ISSUER)
+    assert_equal "#<Keelie::SdkKeyPair ES256 k1>", pair.inspect
+    [{}, { client_secret: "s3cret", key_pair: pair }, { key_pair: good.private_to_pem }].each do |options|
+      assert_raises(ArgumentError) do
+        Keelie::SdkCredential.new(keelie_url: "https://keelie.example", token_url: TOKEN_URL, client_id: "sdk", **options)
+      end
+    end
+  end
+
+  def test_names_a_refused_mint_in_the_log
+    assert_equal "TokenStatus401", Keelie::Log.error_name(Keelie::TokenRefused.new(401))
+    assert_equal "IOError", Keelie::Log.error_name(IOError.new("secret"))
+  end
+
   # The secret goes to the token endpoint, and the token to keelie: never over plain http.
   def test_needs_https_for_the_token_endpoint_and_keelie
     options = { client_id: "sdk", client_secret: "s3cret", http: Endpoints.new }

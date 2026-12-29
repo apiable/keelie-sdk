@@ -313,7 +313,7 @@ module Keelie
       @thread.name = "keelie-usage"
       @thread.report_on_exception = false
     rescue ThreadError => e
-      Log.warn("apiable.usage_flush_failed error=#{e.class.name}")
+      Log.warn("apiable.usage_flush_failed error=#{Log.error_name(e)}")
     end
 
     def run
@@ -341,7 +341,7 @@ module Keelie
           asked, answered = check(refused: at_interval) if sent && (at_interval || answered)
         rescue StandardError => e
           # The thread must outlive any failure.
-          Log.warn("apiable.usage_flush_failed error=#{e.class.name}")
+          Log.warn("apiable.usage_flush_failed error=#{Log.error_name(e)}")
           sent = false
         end
         if at_interval || !sent
@@ -372,7 +372,7 @@ module Keelie
                                                           headers: { "Content-Type" => "application/json" })
           failure = "status=#{response.status}" unless response.status.between?(200, 299)
         rescue StandardError => e
-          failure = "error=#{e.class.name}"
+          failure = "error=#{Log.error_name(e)}"
         end
         if failure
           Log.warn("apiable.standings_not_read callers=#{some.size} #{failure}") unless @checks_fail
@@ -443,7 +443,7 @@ module Keelie
                                               headers: { "Content-Type" => "application/json", "Idempotency-Key" => key })
       rescue StandardError => e
         # A report never stops the process.
-        Log.warn("apiable.usage_not_sent events=#{count} error=#{e.class.name}")
+        Log.warn("apiable.usage_not_sent events=#{count} error=#{Log.error_name(e)}")
         return false
       end
       status = response.status

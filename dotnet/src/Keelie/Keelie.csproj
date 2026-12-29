@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Keelie</RootNamespace>
     <PackageId>Keelie</PackageId>
-    <Description>The Keelie SDK, by Apiable. In development, not released. Checks tokens and scopes inside your own process, and reports usage in batches, off the request path.</Description>
+    <Description>The Keelie SDK, by Apiable. Checks tokens and scopes inside your own process, and reports usage in batches, off the request path.</Description>
     <PackageTags>keelie;apiable;oauth;jwt;api;monetization;usage</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

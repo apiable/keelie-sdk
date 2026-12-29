@@ -13,11 +13,19 @@ public sealed class SdkCredentialOptions
     /// <summary>The token endpoint of keelie's issuer: <c>KEELIE_TOKEN_URL</c>.</summary>
     public required string TokenUrl { get; init; }
 
-    /// <summary><c>sdk_credential.client_id</c> from the signup answer.</summary>
+    /// <summary><c>sdk_credential.client_id</c> from the signup answer, or the client id of a key pair.</summary>
     public required string ClientId { get; init; }
 
-    /// <summary><c>sdk_credential.client_secret</c> from the signup answer.</summary>
-    public required string ClientSecret { get; init; }
+    /// <summary>
+    /// <c>sdk_credential.client_secret</c> from the signup answer. Give this or <see cref="KeyPair"/>,
+    /// not both.
+    /// </summary>
+    public string? ClientSecret { get; init; }
+
+    /// <summary>
+    /// The key pair of a credential that has no secret. Give this or <see cref="ClientSecret"/>, not both.
+    /// </summary>
+    public SdkKeyPair? KeyPair { get; init; }
 
     /// <summary>
     /// How long a call to keelie, with the token it may mint first, may take. 10 seconds. A mint
@@ -36,7 +44,8 @@ public sealed class SdkCredentialOptions
 /// until shortly before it expires, and mints again on a <c>401</c>, then sends the request once
 /// more.
 /// <para>
-/// The SDK holds no secret of its own. Never give it your admin credential.
+/// The SDK holds no secret of its own. Never give it your admin credential. With a
+/// <see cref="SdkKeyPair"/>, there is no secret: each mint signs a new assertion with your private key.
 /// </para>
 /// <para>
 /// The handler under it must not follow redirects: a <c>307</c> or <c>308</c> would send the client
@@ -54,7 +63,9 @@ public sealed class SdkCredentialOptions
 public sealed class SdkCredential : DelegatingHandler
 {
     private readonly Uri _tokenUrl;
-    private readonly Dictionary<string, string> _form;
+    private readonly string _clientId;
+    private readonly string? _clientSecret;
+    private readonly SdkKeyPair? _keyPair;
     private readonly TimeProvider _time;
     private readonly TimeSpan _timeout;
     private readonly CancellationTokenSource _disposed = new();
@@ -65,7 +76,10 @@ public sealed class SdkCredential : DelegatingHandler
     private Task? _minting;
 
     /// <summary>A handler that adds a token of the credential in <paramref name="options"/> to each request.</summary>
-    /// <exception cref="ArgumentException">The token URL is not https, and not http to a loopback host.</exception>
+    /// <exception cref="ArgumentException">
+    /// The token URL is not https, and not http to a loopback host. Or the options hold both a client
+    /// secret and a key pair, or neither.
+    /// </exception>
     public SdkCredential(SdkCredentialOptions options)
         : this(options, TimeProvider.System)
     {
@@ -76,12 +90,13 @@ public sealed class SdkCredential : DelegatingHandler
         ArgumentNullException.ThrowIfNull(options);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Timeout, TimeSpan.Zero, nameof(options));
         _tokenUrl = KeelieHttp.RequireSecure(options.TokenUrl, nameof(options.TokenUrl));
-        _form = new Dictionary<string, string>
+        if (options.ClientSecret is null == options.KeyPair is null)
         {
-            ["grant_type"] = "client_credentials",
-            ["client_id"] = options.ClientId,
-            ["client_secret"] = options.ClientSecret,
-        };
+            throw new ArgumentException("give ClientSecret or KeyPair, and not both", nameof(options));
+        }
+        _clientId = options.ClientId;
+        _clientSecret = options.ClientSecret;
+        _keyPair = options.KeyPair;
         _time = time;
         _timeout = options.Timeout;
     }
@@ -97,7 +112,14 @@ public sealed class SdkCredential : DelegatingHandler
         ArgumentNullException.ThrowIfNull(options);
         var keelie = KeelieHttp.RequireSecure(options.KeelieUrl, nameof(options.KeelieUrl));
         // No redirect is followed: a 307 or 308 from the token endpoint would send the secret on.
-        var inner = new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+        // A connection is not kept from one report to the next, 5 seconds later. Many servers close an
+        // idle one after just that time, and the report that then goes out on it is lost until the next.
+        var inner = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(2),
+        };
         var handler = new SdkCredential(options) { InnerHandler = inner };
         return new HttpClient(handler, disposeHandler: true)
         {
@@ -234,11 +256,31 @@ public sealed class SdkCredential : DelegatingHandler
         }
     }
 
+    /// <summary>The token request. The secret proves the client, or a newly signed assertion does.</summary>
+    private Dictionary<string, string> Form()
+    {
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = _clientId,
+        };
+        if (_keyPair is null)
+        {
+            form["client_secret"] = _clientSecret!;
+        }
+        else
+        {
+            form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+            form["client_assertion"] = _keyPair.Assertion(_clientId);
+        }
+        return form;
+    }
+
     private async Task MintOnceAsync(CancellationToken stop)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, _tokenUrl)
         {
-            Content = new FormUrlEncodedContent(_form),
+            Content = new FormUrlEncodedContent(Form()),
         };
         // WaitAsync as well as the token: the mint ends on time even under a handler that does not
         // watch its token.

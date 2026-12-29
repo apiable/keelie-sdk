@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Keelie.AspNetCore</RootNamespace>
     <PackageId>Keelie.AspNetCore</PackageId>
-    <Description>The ASP.NET Core adapters of the Keelie SDK, by Apiable: a token guard for a REST API, a per-route scope check, a guard for a Streamable HTTP MCP server, and the AI Catalog. In development, not released.</Description>
+    <Description>The ASP.NET Core adapters of the Keelie SDK, by Apiable: a token guard for a REST API, a per-route scope check, a guard for a Streamable HTTP MCP server, and the AI Catalog.</Description>
     <PackageTags>keelie;apiable;aspnetcore;oauth;mcp</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

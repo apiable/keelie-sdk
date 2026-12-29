@@ -1,0 +1,5 @@
+# What `composer require` leaves out of the package.
+/.gitattributes export-ignore
+/composer.lock export-ignore
+/phpunit.xml export-ignore
+/tests export-ignore

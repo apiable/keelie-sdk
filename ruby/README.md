@@ -1,7 +1,10 @@
 # keelie
 
-**In development. The Keelie SDK for Ruby, by Apiable, is not released yet.** The gem is not on
-RubyGems.
+**The Keelie SDK for Ruby, by Apiable.**
+
+```bash
+bundle add keelie
+```
 
 ## What it is
 
@@ -29,12 +32,12 @@ end
 
 ## Status
 
-In development. Ruby 3.2 or later. No dependencies beyond Ruby itself.
+Released. The API can still change before `1.0`. Ruby 3.2 or later. No dependencies beyond Ruby itself.
 
 Documentation: the [quickstart](https://github.com/apiable/keelie-sdk/blob/main/docs/quickstart.md)
 for signup, and the [Ruby reference](https://github.com/apiable/keelie-sdk/blob/main/docs/ruby.md).
 
-Source: <https://github.com/apiable/keelie-sdk>. Progress and early access: <https://apiable.io>.
+Source: <https://github.com/apiable/keelie-sdk>.
 
 ## Develop
 

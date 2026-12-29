@@ -131,6 +131,8 @@ public sealed class UsageReporter : IAsyncDisposable
     private readonly LinkedList<Buffered> _events = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _stop = new();
+    // Ends the batch on its way. CloseAsync cancels it only when it gives up.
+    private readonly CancellationTokenSource _abandon = new();
     private readonly Standings _standings = new();
     // The batch on its way, kept as sent: a retry repeats its key and its body. Only the one
     // flushing task reads or writes it.
@@ -346,8 +348,9 @@ public sealed class UsageReporter : IAsyncDisposable
     /// Stop the background task, and send what is in the buffer, once.
     /// </summary>
     /// <remarks>
-    /// If a batch fails, or <paramref name="timeout"/> passes, what is not sent is dropped, with one
-    /// log line. It never throws.
+    /// A batch on its way finishes first. If a batch fails, or <paramref name="timeout"/> passes, what
+    /// is not sent is dropped, with one log line. A batch still on its way then is logged as
+    /// unconfirmed: keelie can still keep it. It never throws.
     /// </remarks>
     /// <param name="timeout">How long to try. 10 seconds unless you give another.</param>
     public async Task CloseAsync(TimeSpan? timeout = null)
@@ -362,18 +365,16 @@ public sealed class UsageReporter : IAsyncDisposable
             _closed = true;
             task = _task;
         }
+        using var expired = new CancellationTokenSource(timeout ?? DefaultCloseTimeout);
         await _stop.CancelAsync().ConfigureAwait(false);
         if (task is not null)
         {
-            try
+            // A second send beside the first would get a 409, and would be logged as lost.
+            using (expired.Token.Register(_abandon.Cancel))
             {
                 await task.ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-            }
         }
-        using var expired = new CancellationTokenSource(timeout ?? DefaultCloseTimeout);
         try
         {
             await FlushAsync(expired.Token).ConfigureAwait(false);
@@ -387,7 +388,14 @@ public sealed class UsageReporter : IAsyncDisposable
         {
             lost = _events.Count;
         }
-        lost += _pending?.Events.Count ?? 0;
+        if (_pending is { Unconfirmed: true } sending)
+        {
+            Log.Warn(Category, "apiable.usage_unconfirmed events={Events} reason=closed", sending.Events.Count);
+        }
+        else
+        {
+            lost += _pending?.Events.Count ?? 0;
+        }
         if (lost > 0)
         {
             Log.Warn(Category, "apiable.usage_dropped events={Events} reason=closed", lost);
@@ -456,7 +464,8 @@ public sealed class UsageReporter : IAsyncDisposable
                 {
                     if (flush)
                     {
-                        sent = await FlushAsync(stop).ConfigureAwait(false);
+                        // Not the stop: a batch on its way finishes, and is not sent a second time beside itself.
+                        sent = await FlushAsync(_abandon.Token).ConfigureAwait(false);
                     }
                     // The answers of a flush bring the standing of the callers in it. Ask for the rest.
                     if (sent && (atInterval || answered))
@@ -640,7 +649,9 @@ public sealed class UsageReporter : IAsyncDisposable
     /// <summary>Send one batch. True when it is done with: kept by keelie, or dropped.</summary>
     private async Task<bool> SendAsync(Batch batch, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         HttpResponseMessage response;
+        batch.Unconfirmed = true;
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, KeelieHttp.UriFor(_keelie, Path));
@@ -655,9 +666,11 @@ public sealed class UsageReporter : IAsyncDisposable
         }
         catch (Exception error)
         {
+            batch.Unconfirmed = false;
             Log.Warn(Category, "apiable.usage_not_sent events={Events} error={Error}", batch.Events.Count, Log.ErrorName(error));
             return false;
         }
+        batch.Unconfirmed = false;
         using (response)
         {
             var status = (int)response.StatusCode;
@@ -794,5 +807,8 @@ public sealed class UsageReporter : IAsyncDisposable
     {
         /// <summary>How many times keelie answered it <c>401</c> or <c>409</c>.</summary>
         public int Refusals { get; set; }
+
+        /// <summary>True while a send is on its way, and after one that was given up: keelie can still keep it.</summary>
+        public bool Unconfirmed { get; set; }
     }
 }

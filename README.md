@@ -3,15 +3,14 @@
 **Keelie by Apiable.** You, the Provider, install this library in your own API to sell it. It checks
 tokens and scopes inside your own process, and it reports usage.
 
-> **Status: three SDKs are released. Their APIs can still change before `1.0`.**
+> **Status: six SDKs are released. Their APIs can still change before `1.0`.**
 >
 > - Python, for any ASGI framework, such as FastAPI: `pip install keelie-sdk`
 > - Node, for Express: `npm install keelie`
 > - Go, with `net/http` middleware: `go get github.com/apiable/keelie-sdk/go`
->
-> A Ruby gem, for any Rack app with a scope check for Rails, in `ruby/`, a .NET package for
-> ASP.NET Core, in `dotnet/`, and a PHP package with PSR-15 middleware, in `php/`, are in
-> development beside them, and not released. Other languages follow.
+> - Ruby, for any Rack app, with a scope check for Rails: `bundle add keelie`
+> - .NET, for ASP.NET Core: `dotnet add package Keelie.AspNetCore`
+> - PHP, with PSR-15 middleware: `composer require apiable/keelie-sdk`
 >
 > Everything that ships is published here, under the Apache License 2.0, so that you can read what
 > runs in your process instead of taking our word for it.
@@ -59,9 +58,9 @@ with each keelie release.
 | [`python/`](python/) | The Python package `keelie-sdk`, imported as `apiable`. Released on [PyPI](https://pypi.org/project/keelie-sdk/). |
 | [`node/`](node/) | The Node package `keelie`, with adapters for Express. Released on [npm](https://www.npmjs.com/package/keelie). |
 | [`go/`](go/) | The Go module `github.com/apiable/keelie-sdk/go`. Released, with tags of the form `go/v0.1.0`. |
-| [`ruby/`](ruby/) | The Ruby gem `keelie`. Not on RubyGems yet. |
-| [`dotnet/`](dotnet/) | The .NET packages `Keelie` and `Keelie.AspNetCore`. Not released; nothing is on NuGet yet. |
-| [`php/`](php/) | The PHP package `apiable/keelie-sdk`, with PSR-15 middleware. Not released; nothing is on Packagist yet. |
+| [`ruby/`](ruby/) | The Ruby gem `keelie`. Released on [RubyGems](https://rubygems.org/gems/keelie). |
+| [`dotnet/`](dotnet/) | The .NET packages `Keelie` and `Keelie.AspNetCore`. Released on [NuGet](https://www.nuget.org/packages/Keelie.AspNetCore). |
+| [`php/`](php/) | The PHP package `apiable/keelie-sdk`, with PSR-15 middleware. Released on [Packagist](https://packagist.org/packages/apiable/keelie-sdk), from the read-only copy [`keelie-sdk-php`](https://github.com/apiable/keelie-sdk-php). |
 | [`docs/`](docs/) | The documentation. |
 
 ## Security
