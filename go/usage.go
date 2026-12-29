@@ -173,6 +173,9 @@ type batch struct {
 	body    []byte
 	events  []buffered
 	refused int // the sends keelie answered with 401 or 409
+	// unconfirmed is true while a send is on its way, and stays true when Close
+	// gave up on it: keelie can still keep the batch. Under UsageReporter.mu.
+	unconfirmed bool
 }
 
 // UsageReporter collects usage events and sends them to keelie in batches, in
@@ -203,6 +206,9 @@ type UsageReporter struct {
 	wake    chan struct{}
 	stop    context.CancelFunc
 	stopped context.Context
+	// sending ends the batches on their way. Close ends it only when it gives up.
+	sending context.Context
+	abandon context.CancelFunc
 	done    chan struct{}
 }
 
@@ -234,6 +240,7 @@ func NewUsageReporter(keelie KeelieClient, opts *UsageReporterOptions) (*UsageRe
 	r.wake = make(chan struct{}, 1)
 	r.done = make(chan struct{})
 	r.stopped, r.stop = context.WithCancel(context.Background())
+	r.sending, r.abandon = context.WithCancel(context.Background())
 	return r, nil
 }
 
@@ -392,9 +399,11 @@ func (r *UsageReporter) startLocked() {
 	}
 }
 
-// Close stops the goroutine, and sends what is in the buffer, once. It gives
-// up when ctx is done, or after 10 seconds if ctx has no deadline. What it does
-// not send is lost, with one log line. Record does nothing after Close.
+// Close stops the goroutine, and sends what is in the buffer, once. A batch on
+// its way finishes first. It gives up when ctx is done, or after 10 seconds if
+// ctx has no deadline. What it does not send is lost, with one log line. A batch
+// still on its way then is logged as unconfirmed: keelie can still keep it.
+// Record does nothing after Close.
 func (r *UsageReporter) Close(ctx context.Context) {
 	r.mu.Lock()
 	if r.closed {
@@ -409,9 +418,10 @@ func (r *UsageReporter) Close(ctx context.Context) {
 		ctx, cancel = context.WithTimeout(ctx, defaultCloseWindow)
 		defer cancel()
 	}
-	// Stopping the goroutine cancels a batch on its way. It stays pending, and
-	// goes first below, with the same key.
+	// The goroutine finishes the batch on its way, and starts nothing more. A
+	// second send beside the first would get a 409, and would be logged as lost.
 	r.stop()
+	defer r.abandon()
 	flushed := make(chan struct{})
 	go func() {
 		defer close(flushed)
@@ -425,11 +435,16 @@ func (r *UsageReporter) Close(ctx context.Context) {
 	case <-ctx.Done():
 	}
 	r.mu.Lock()
-	lost := len(r.events)
-	if r.pending != nil {
+	lost, unconfirmed := len(r.events), 0
+	if r.pending != nil && r.pending.unconfirmed {
+		unconfirmed = len(r.pending.events)
+	} else if r.pending != nil {
 		lost += len(r.pending.events)
 	}
 	r.mu.Unlock()
+	if unconfirmed > 0 {
+		logx.Warn("apiable.usage_unconfirmed", "events", unconfirmed, "reason", "closed")
+	}
 	if lost > 0 {
 		logx.Warn("apiable.usage_dropped", "events", lost, "reason", "closed")
 	}
@@ -466,7 +481,7 @@ func (r *UsageReporter) run() {
 		r.mu.Unlock()
 		asked := 0
 		if flush {
-			sent = r.safeFlush(r.stopped)
+			sent = r.safeFlush(r.sending)
 		}
 		// The answers of a flush bring the standing of the callers in it. Ask for the rest.
 		if sent && (atInterval || answered) {
@@ -579,16 +594,27 @@ func (r *UsageReporter) flush(ctx context.Context) bool {
 			waiting -= r.batchSize
 		}
 		b := r.pending
+		if b != nil && ctx.Err() == nil {
+			b.unconfirmed = true
+		}
 		r.mu.Unlock()
 		if b == nil {
 			return true
 		}
-		if ctx.Err() != nil || !r.send(ctx, b) {
+		if ctx.Err() != nil {
 			return false
 		}
+		sent := r.send(ctx, b)
 		r.mu.Lock()
-		r.pending = nil
+		if sent {
+			r.pending = nil
+		} else if ctx.Err() == nil {
+			b.unconfirmed = false
+		}
 		r.mu.Unlock()
+		if !sent {
+			return false
+		}
 	}
 }
 

@@ -203,3 +203,58 @@ func TestAClientWithNoTokenIsRefusedAndToldWhereToGetOne(t *testing.T) {
 		t.Fatalf("metadata: %d", res.StatusCode)
 	}
 }
+
+// A paid tool records its cost, so it reads the claims of the call. Two
+// Consumers call one server: each pays for its own call.
+func TestAToolReadsTheClaimsOfItsOwnCall(t *testing.T) {
+	pair := tk.NewKeyPair("key-1", 0)
+	keys := keelie.NewSigningKeys(tk.Issuer, &keelie.SigningKeysOptions{HTTPClient: tk.NewFakeIssuer(pair).Client()})
+	verifier, _ := keelie.NewTokenVerifier(tk.Issuer, resource, tk.OrgID, &keelie.TokenVerifierOptions{Keys: keys})
+	metadata, _ := keelie.NewProtectedResourceMetadata(resource, tk.Issuer, nil)
+	reporter, _ := keelie.NewUsageReporter(&events{}, nil)
+	defer reporter.Close(context.Background())
+	guard, err := nethttp.MCPGuard(nethttp.MCPGuardOptions{
+		Verifier: verifier, Metadata: metadata, Reporter: reporter, Tools: map[string]string{"whoami": "classify:run"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "s", Version: "1"}, nil)
+	mcp.AddTool(server, &mcp.Tool{Name: "whoami"}, func(ctx context.Context, _ *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, any, error) {
+		claims, ok := nethttp.ClaimsFromContext(ctx)
+		if !ok {
+			t.Error("the tool has no claims")
+			return nil, nil, nil
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: claims.AZP}}}, nil, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
+	srv := httptest.NewServer(guard(handler))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	who := &switching{}
+	client := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "1.0.0"}, nil)
+	for _, azp := range []string{"first", "second"} {
+		who.token = pair.Sign(map[string]any{"aud": resource, "scope": "classify:run", "azp": azp}, nil)
+		session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: who}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "whoami", Arguments: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := result.Content[0].(*mcp.TextContent).Text; got != azp {
+			t.Fatalf("%s paid for the call of %s", got, azp)
+		}
+		_ = session.Close()
+	}
+}
+
+type switching struct{ token string }
+
+func (s *switching) RoundTrip(r *http.Request) (*http.Response, error) {
+	return bearer{s.token}.RoundTrip(r)
+}

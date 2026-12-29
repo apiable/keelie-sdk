@@ -50,7 +50,17 @@ type claimsKey struct{}
 // [MCPGuard], and false when the request carries none: a path outside the
 // resource, a CORS preflight, or a route with no guard before it.
 func ClaimsFrom(r *http.Request) (*keelie.Claims, bool) {
-	claims, ok := r.Context().Value(claimsKey{}).(*keelie.Claims)
+	return ClaimsFromContext(r.Context())
+}
+
+// ClaimsFromContext is [ClaimsFrom] for code that has the request's context and
+// not the request, such as a tool of an MCP server behind [MCPGuard].
+//
+// The context must be that of the tool call. An MCP server that keeps sessions
+// can give a tool the context of the request that opened the session, with the
+// claims of that request's token.
+func ClaimsFromContext(ctx context.Context) (*keelie.Claims, bool) {
+	claims, ok := ctx.Value(claimsKey{}).(*keelie.Claims)
 	return claims, ok && claims != nil
 }
 
