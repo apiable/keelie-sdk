@@ -1,7 +1,10 @@
 # keelie for Go
 
-**In development. The Keelie SDK for Go, by Apiable, is not released yet.** The module
-`github.com/apiable/keelie-sdk/go` has no tagged version yet.
+**The Keelie SDK for Go, by Apiable.** You, the Provider, install it in your own API to sell it.
+
+```bash
+go get github.com/apiable/keelie-sdk/go@latest
+```
 
 ## What it is
 
@@ -27,12 +30,12 @@ gorilla/mux. The module has no dependency outside the Go standard library.
 
 ## Status
 
-In development. Go 1.24 or later.
+Released. The API can still change before `1.0`. Go 1.24 or later.
 
 Documentation: the [quickstart](https://github.com/apiable/keelie-sdk/blob/main/docs/quickstart.md)
 for signup, and the [Go reference](https://github.com/apiable/keelie-sdk/blob/main/docs/go.md).
 
-Source: <https://github.com/apiable/keelie-sdk>. Progress and early access: <https://apiable.io>.
+Source: <https://github.com/apiable/keelie-sdk>.
 
 ## Develop
 

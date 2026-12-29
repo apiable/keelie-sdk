@@ -1,4 +1,4 @@
-// Package keelie is the Keelie SDK, by Apiable. In development, not released.
+// Package keelie is the Keelie SDK, by Apiable.
 //
 // Source: https://github.com/apiable/keelie-sdk
 //

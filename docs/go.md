@@ -5,8 +5,7 @@ what the Python package does, by the same rules: it checks each token inside you
 checks the scope of each route or tool, and reports usage in batches, after the response. Your
 requests never pass through Apiable.
 
-> **Status: in development, not released.** The module `github.com/apiable/keelie-sdk/go` has no
-> tagged version yet. Until it has, use it from a clone of this repository (see [Install](#install)).
+> **Status: released.** The API can still change before `1.0`.
 
 The [quickstart](quickstart.md) covers signup and registering your API's address. Those steps are
 the same in every language. This page starts at step 3, with Go.
@@ -22,11 +21,7 @@ the same in every language. This page starts at step 3, with Go.
 ## Install
 
 ```bash
-git clone https://github.com/apiable/keelie-sdk
-cd your-api
-go mod edit -require=github.com/apiable/keelie-sdk/go@v0.0.0 \
-  -replace=github.com/apiable/keelie-sdk/go=../keelie-sdk/go
-go mod tidy
+go get github.com/apiable/keelie-sdk/go@latest
 ```
 
 The package name is `keelie`. Import it with that name, as in the example below.
@@ -419,6 +414,23 @@ The guard counts a tool call when your server answers with HTTP `2xx`. It does n
 the answer. A JSON-RPC error, or a result with `isError: true`, inside an HTTP `200` is counted as
 usage too.
 
+**The guard does not charge credits.** The event it records counts the call, and has no `Credits`.
+In a tool that costs credits, record the cost yourself. Without it, a caller's balance never falls,
+and the stop never comes. `nethttp.ClaimsFromContext(ctx)` gives a tool the claims:
+
+```go
+func classify(ctx context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
+	if claims, ok := nethttp.ClaimsFromContext(ctx); ok {
+		reporter.Record(keelie.Event{ClientID: claims.AZP, CapabilityKey: "classify", Credits: "1", ConsumerID: claims.ConsumerID})
+	}
+	// ...
+}
+```
+
+With the official Go MCP SDK, use `StreamableHTTPOptions{Stateless: true}` for this. With sessions,
+that SDK gives each tool the context of the request that opened the session, so the claims are those
+of that request's token.
+
 The guard reads `jsonrpc`, `method`, `id` and `params`, and `name` in the params of a `tools/call`.
 `encoding/json`, and servers built on it, fill those fields from a member spelled in any case, with
 Unicode folding (`paramſ` is `params`), and keep the last of two. The official MCP Go SDK matches
@@ -507,8 +519,10 @@ Python SDK makes, so one outcome reported from both is still charged once. The n
 
 ### `reporter.Close(ctx context.Context)`
 
-Stops the goroutine, and sends what is in the buffer. It gives up when `ctx` ends, or after
-10 seconds when `ctx` has no deadline. What it cannot send in time is lost, with one log line.
+Stops the goroutine, and sends what is in the buffer. A batch that is on its way finishes first, and
+is not sent a second time beside itself. `Close` gives up when `ctx` ends, or after 10 seconds when
+`ctx` has no deadline. What it cannot send in time is lost, with one log line. A batch still on its
+way then is logged as `apiable.usage_unconfirmed`: keelie can still keep it.
 `Record` does nothing after `Close`.
 
 The buffer is in memory only. On a serverless platform, the process can stop when the invocation
@@ -552,7 +566,9 @@ A `StopReason` is `StopCredits`, `StopSpendLimit`, `StopSubscriptionInactive` or
 
 ```go
 keelie.NewSDKCredential(keelie.SDKCredentialOptions{
-	KeelieURL, TokenURL, ClientID, ClientSecret string
+	KeelieURL, TokenURL, ClientID string
+	ClientSecret string      // or KeyPair, not both
+	KeyPair    *SDKKeyPair   // or ClientSecret, not both
 	Timeout    time.Duration // 10 seconds
 	HTTPClient *http.Client  // the SDK sends with a copy that follows no redirect
 }) (*keelie.SDKCredential, error)
@@ -572,6 +588,32 @@ yours. A `3xx` is the answer, so the mint fails. This is what the Python quickst
 The credential and its options never print the client secret or a token. With `%v`, `%+v`, `%#v`
 and every other verb of `fmt`, the options show `ClientSecret:REDACTED`. The credential shows its
 URLs and its client id only.
+
+### Sign in with a key pair instead of a secret
+
+With a key pair, your application holds no secret of keelie. Make the key and the credential as in
+the [quickstart](quickstart.md#sign-in-with-a-key-pair-instead-of-a-secret). Then give `KeyPair` in
+place of `ClientSecret`:
+
+```go
+key, err := os.ReadFile(env("KEELIE_SDK_KEY_FILE"))
+check(err)
+client, err := keelie.NewSDKCredential(keelie.SDKCredentialOptions{
+	KeelieURL: env("KEELIE_URL"),
+	TokenURL:  env("KEELIE_TOKEN_URL"),
+	ClientID:  env("KEELIE_SDK_CLIENT_ID"),
+	KeyPair:   &keelie.SDKKeyPair{PrivateKeyPEM: key, Audience: env("KEELIE_SDK_AUDIENCE")},
+})
+```
+
+| Field | Value |
+|---|---|
+| `PrivateKeyPEM` | The private key as PEM: EC P-256, or RSA of 2048 bits or more. |
+| `Audience` | The `issuer` of the realm of `TokenURL`, as its discovery document names it. |
+| `KeyID` | The `kid` of the public key you gave keelie. `"k1"` when empty. |
+
+Each mint signs a new assertion that is valid for 60 seconds. Both `ClientSecret` and `KeyPair`,
+neither of them, or a key of another kind is an error. `fmt` prints the private key as `REDACTED`.
 
 `KeelieClient` is one method, so a test or a proxy can give its own:
 
@@ -611,6 +653,7 @@ keelie.SetLogger(slog.Default())
 | `apiable.usage_sent` | DEBUG | A batch was sent. |
 | `apiable.usage_not_sent` | WARN | A batch failed and waits for a retry. |
 | `apiable.usage_dropped` | WARN | Events were lost: refused by keelie, refused 5 times with `401` or `409` (`reason=refused`), buffer full, or not sent at shutdown. |
+| `apiable.usage_unconfirmed` | WARN | `Close` gave up on a batch that was on its way. keelie can still keep it. |
 | `apiable.catalog_fetch_failed` | WARN | The SDK could not fetch the catalog. |
 
 No line holds a token, a secret or a value taken from the request. `apiable.caller_stopped` names the
@@ -651,7 +694,7 @@ these, with a fake issuer in `go/internal/testkit`.
 | Framework | Any ASGI app | `net/http` middleware, `func(http.Handler) http.Handler`. The core takes plain values for any other server. |
 | Scope check on a REST route | `scopes.check()` in each route | `ScopeGuard` on each route, or `scopes.Check()` |
 | Route keys | `("GET", "/orders/{order_id}")` | `"GET /v1/orders/{orderId}"`, the `ServeMux` pattern. A `HEAD` sent to a `GET` pattern needs the `GET` scope. |
-| The claims | `request.state.apiable_claims` | `nethttp.ClaimsFrom(r)`. `MCPGuard` sets them too. |
+| The claims | `request.state.apiable_claims` | `nethttp.ClaimsFrom(r)`, or `nethttp.ClaimsFromContext(ctx)`. `MCPGuard` sets them too. |
 | Claim types | `UUID`, `None`, `frozenset`, `datetime` | `string` (`""` for none), `[]string`, `time.Time` |
 | Talking to keelie | An `httpx.AsyncClient` with the quickstart's `SdkCredential` | `NewSDKCredential()`, in the module. A `401` mints again unless another request already did. |
 | Errors | Raised | Returned. `Challenge()` with a bad code panics. |

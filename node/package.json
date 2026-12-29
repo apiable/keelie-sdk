@@ -1,7 +1,7 @@
 {
   "name": "keelie",
-  "version": "0.0.2",
-  "description": "The Keelie SDK, by Apiable. In development, not released.",
+  "version": "0.1.0",
+  "description": "The Keelie SDK, by Apiable: check tokens and scopes inside your own API, and report usage.",
   "license": "Apache-2.0",
   "author": "Apiable Oy",
   "homepage": "https://github.com/apiable/keelie-sdk/tree/main/node#readme",
