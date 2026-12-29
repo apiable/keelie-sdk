@@ -6,16 +6,21 @@ name: publish
 #   node/v<version>    keelie on npm                            environment `npm`
 #   ruby/v<version>    keelie on RubyGems                       environment `rubygems`
 #   dotnet/v<version>  Keelie and Keelie.AspNetCore on NuGet    environment `nuget`
-#   php/v<version>     apiable/keelie-sdk on Packagist          environment `packagist`
+#   php/v<version>     apiable/keelie-sdk on Packagist          tests only, see below
 #   go/v<version>      no job: the tag itself is the release
 #
 # PyPI, npm, RubyGems and NuGet use trusted publishing (OIDC), so no token of theirs is stored
 # anywhere. Each trusts this file by name, in its environment, so do not rename any of them.
 #
-# Packagist has no such thing, and reads composer.json only from the root of a repository. The job
-# pushes the folder php/, with its history, to the read-only repository apiable/keelie-sdk-php, and
-# tags it. The deploy key in the secret PHP_SPLIT_DEPLOY_KEY of the environment can write to that
-# repository and to nothing else.
+# Packagist has no such thing, and reads composer.json only from the root of a repository. So it reads
+# apiable/keelie-sdk-php, a read-only copy of php/ with its history. Here the tag only runs the tests.
+# When they pass, a person who may write to that repository pushes the copy, from this tag:
+#
+#   commit="$(git subtree split --prefix=php php/v<version>)"
+#   git push https://github.com/apiable/keelie-sdk-php.git \
+#     "$commit:refs/heads/main" "$commit:refs/tags/v<version>"
+#
+# The split makes the same commits each time, so the push only adds to them.
 #
 # To release, set the version, merge, then push the tag. The version is in python/pyproject.toml,
 # node/package.json (`npm version --no-git-tag-version`), ruby/lib/keelie/version.rb with
@@ -283,30 +288,3 @@ jobs:
       - run: composer validate --strict
       - run: composer install --no-interaction --no-progress
       - run: vendor/bin/phpunit
-
-  packagist:
-    needs: build-php
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment:
-      name: packagist
-      url: https://packagist.org/packages/apiable/keelie-sdk
-    steps:
-      # The whole history: the split makes the same commits each time, so the push only adds to them.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Push php/ to its read-only repository
-        env:
-          TAG: ${{ github.ref_name }}
-          DEPLOY_KEY: ${{ secrets.PHP_SPLIT_DEPLOY_KEY }}
-        run: |
-          set -euo pipefail
-          commit="$(git subtree split --prefix=php)"
-          install -m 600 /dev/null "$RUNNER_TEMP/key"
-          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/key"
-          # GitHub's host key, from https://api.github.com/meta, so that no other host is trusted.
-          curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
-          git push git@github.com:apiable/keelie-sdk-php.git "$commit:refs/heads/main" "$commit:refs/tags/${TAG#php/}"
