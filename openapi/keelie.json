@@ -2055,7 +2055,7 @@
             "type": "string"
           },
           "slug": {
-            "description": "The Provider's host is `{slug}.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it.",
+            "description": "The Provider's host is `{slug}.keelie.io`. During the beta it is `{slug}.dev.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it.",
             "examples": [
               "portal-labs"
             ],
@@ -2630,7 +2630,7 @@
             "type": "string"
           },
           "slug": {
-            "description": "The Provider's host is `{slug}.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it.",
+            "description": "The Provider's host is `{slug}.keelie.io`. During the beta it is `{slug}.dev.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it.",
             "examples": [
               "portal-labs"
             ],
