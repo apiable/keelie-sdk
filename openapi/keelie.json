@@ -5148,7 +5148,7 @@
       },
       "StripeConnect": {
         "additionalProperties": false,
-        "description": "Where Stripe sends the Provider back from its onboarding.",
+        "description": "The country of the Provider's business, and where Stripe sends the Provider back.",
         "properties": {
           "country": {
             "anyOf": [
@@ -5160,14 +5160,15 @@
                 "type": "null"
               }
             ],
-            "description": "Where the Provider's business is, as an ISO 3166-1 alpha-2 code. Required on the first call, which makes the account: Stripe makes none without it. Ignored after.",
+            "description": "Where the Provider's business is, as an ISO 3166-1 alpha-2 code. Required on the first call, which makes the account: Stripe makes none without it. It can never change, so ask the Provider and do not guess. Ignored after.",
             "examples": [
               "FI"
             ],
             "title": "Country"
           },
           "refresh_url": {
-            "description": "Where Stripe sends the Provider when the link has expired or was used. That page calls this operation again for a new link.",
+            "default": "https://keelie.io/stripe-again",
+            "description": "Where Stripe sends the Provider when the link has expired or was used. That page calls this operation again for a new link. Without it, a page of Keelie that tells the person to ask for a new link.",
             "examples": [
               "https://console.portal-labs.example/billing/again"
             ],
@@ -5178,7 +5179,8 @@
             "type": "string"
           },
           "return_url": {
-            "description": "Where Stripe sends the Provider when they finish or leave the onboarding. Arriving there does not mean the account is complete: read `stripe_account` on the org.",
+            "default": "https://keelie.io/stripe-done",
+            "description": "Where Stripe sends the Provider when they finish or leave the onboarding. Arriving there does not mean the account is complete: read `stripe_account` on the org. Without it, a page of Keelie that says so.",
             "examples": [
               "https://console.portal-labs.example/billing/done"
             ],
@@ -5189,10 +5191,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "return_url",
-          "refresh_url"
-        ],
         "title": "StripeConnect",
         "type": "object"
       },
@@ -8326,6 +8324,7 @@
     },
     "/ai-catalog": {
       "get": {
+        "description": "What agents read to find the Provider's API. The Provider's own site or API serves it. It is apart from the Keelie Registry: a product is here as soon as a plan of it is published, with no proof of a domain. MCP products are not in it.",
         "operationId": "getAiCatalog",
         "parameters": [
           {
@@ -8571,6 +8570,7 @@
     },
     "/credentials/{credentialId}": {
       "get": {
+        "description": "A credential of a Consumer. The Provider's own are in `listOrgCredentials`.",
         "operationId": "getCredential",
         "parameters": [
           {
@@ -8684,6 +8684,7 @@
     },
     "/credentials/{credentialId}:revoke": {
       "post": {
+        "description": "The Consumer's application stops working when its last token expires. This cannot be undone.",
         "operationId": "revokeCredential",
         "parameters": [
           {
@@ -8936,6 +8937,7 @@
     },
     "/orgs/{orgId}": {
       "get": {
+        "description": "What is set up: the plan's allowance, the Stripe account, the own auth domain and the brand. `stripe_account` is null until the Provider connects Stripe. No plan with a price can be published before its `charges_enabled` is true. `id`, `issuer` and the products' `resource` are values the SDK needs. `domain_proof` holds the TXT record that proves a domain.",
         "operationId": "getOrg",
         "parameters": [
           {
@@ -9610,6 +9612,7 @@
     },
     "/orgs/{orgId}/credentials": {
       "get": {
+        "description": "The credentials that manage keelie, and those that the SDK uses. A secret is never shown again.",
         "operationId": "listOrgCredentials",
         "parameters": [
           {
@@ -10077,6 +10080,7 @@
     },
     "/orgs/{orgId}/credentials/{credentialId}:revoke": {
       "post": {
+        "description": "What uses the credential stops working when its last token expires. This cannot be undone. Check first that the Provider's API or site does not use it.",
         "operationId": "revokeOrgCredential",
         "parameters": [
           {
@@ -11061,6 +11065,7 @@
     },
     "/orgs/{orgId}:connect-stripe": {
       "post": {
+        "description": "Get a Stripe page where a person completes the Provider's own Stripe account. The money of the Provider's Consumers goes to that account, and a plan with a price needs it. Offer it before such a plan is published, or when a publish is refused with `payments-not-ready`. Before the first call, ask the person for the country of the business. Give the link only to that person, and at once: it works one time and for a few minutes. The person completes the form, never an agent. Afterwards, read `stripe_account` with `GET /orgs/{orgId}`. A plan with a price can be published when `charges_enabled` is true.",
         "operationId": "connectOrgStripe",
         "parameters": [
           {
@@ -11105,7 +11110,7 @@
               }
             }
           },
-          "description": "Where Stripe sends the Provider back.",
+          "description": "The country, and where Stripe sends the Provider back.",
           "required": true
         },
         "responses": {
@@ -11157,7 +11162,7 @@
                 }
               }
             },
-            "description": "The Provider has no Stripe account yet, and the body names no `country`."
+            "description": "`stripe-country-required` when the Provider has no Stripe account yet and the body names no `country`. `stripe-country-refused` when Stripe makes no account in that country. Also a body that is not valid. `type` says which."
           },
           "500": {
             "content": {
@@ -11461,6 +11466,7 @@
     },
     "/orgs/{orgId}:verify-auth-domain": {
       "post": {
+        "description": "The first step to run the Provider's sign-in and consent pages on its own domain, under its brand: a feature of Growth and above. keelie checks the TXT record of `domain_proof` on `getOrg`. Nothing moves until `activateOrgAuthDomain`. It is apart from `createPublisherDomain`, which proves a domain for the Keelie Registry.",
         "operationId": "verifyOrgAuthDomain",
         "parameters": [
           {
@@ -11605,7 +11611,7 @@
     },
     "/orgs:sign-up": {
       "post": {
-        "description": "Make the Provider of a person who signed up to Sternlie with their agent: the Provider, its realm, and the free plan for the person. No secret is made. A person makes one Provider. Its token then acts for that Provider on every other route. Before the call, show the person https://keelie.io/terms and ask if they agree.",
+        "description": "Make the Provider of a person who signed in to Keelie with their agent: the Provider, its realm, and the free plan for the person. No secret is made. A person makes one Provider. Its token then acts for that Provider on every other route. Before the call, show the person https://keelie.io/terms and ask if they agree.",
         "operationId": "signUpOrg",
         "parameters": [
           {
@@ -11685,7 +11691,7 @@
                 }
               }
             },
-            "description": "The token is not a person's who signed up to Sternlie."
+            "description": "The token is not a person's who signed in to Keelie."
           },
           "404": {
             "content": {
@@ -11763,6 +11769,7 @@
     },
     "/plans/{planId}": {
       "delete": {
+        "description": "Only a draft can be deleted. This cannot be undone.",
         "operationId": "deletePlan",
         "parameters": [
           {
@@ -11877,6 +11884,7 @@
         ]
       },
       "get": {
+        "description": "A draft or a published plan, with its price and what each scope covers.",
         "operationId": "getPlan",
         "parameters": [
           {
@@ -11988,6 +11996,7 @@
         ]
       },
       "patch": {
+        "description": "Only a draft changes. A published plan never does.",
         "operationId": "updatePlan",
         "parameters": [
           {
@@ -12145,6 +12154,7 @@
     },
     "/plans/{planId}:publish": {
       "post": {
+        "description": "Puts the plan on sale and makes it public. This cannot be undone. A published plan cannot be changed, deleted or taken off sale. To change the offer, make another plan with `createPlan` and publish it: the first one stays on sale beside it. So check every price, credit and scope with the person first. A plan with no price needs no Stripe account. A plan with a fee, a paid pack or an add-on does.",
         "operationId": "publishPlan",
         "parameters": [
           {
@@ -12190,7 +12200,7 @@
                 }
               }
             },
-            "description": "The published plan. A plan with a fee now has its monthly price in the Provider's Stripe account. A published plan does not change: a change is a new version. The plan's product is `published` from the first published plan on."
+            "description": "The published plan. A plan with a fee now has its monthly price in the Provider's Stripe account. The plan's product is `published` from the first published plan on."
           },
           "401": {
             "content": {
@@ -12278,6 +12288,7 @@
     },
     "/products": {
       "get": {
+        "description": "Drafts are included. Read one product with `getProduct` for its routes or tools and its place in the Keelie Registry.",
         "operationId": "listProducts",
         "parameters": [
           {
@@ -12396,6 +12407,7 @@
         ]
       },
       "post": {
+        "description": "keelie reads the document at `url` once, and keeps each route or tool in it. After the document changes, call `refreshProduct`. `url` cannot change later, and its host is the publisher that the Keelie Registry names. The registry lists the product only after the Provider proves that host with `createPublisherDomain`. So use a document on the Provider's own domain. On a shared host, such as `raw.githubusercontent.com`, the product can be sold but never listed. A product cannot be deleted. It is not public until one of its plans is published.",
         "operationId": "createProduct",
         "parameters": [
           {
@@ -12550,6 +12562,7 @@
     },
     "/products/{productId}": {
       "get": {
+        "description": "The answer has the ids of the routes or tools, which the scopes of a plan name. `registry.state` says whether the Keelie Registry lists the product. `unproved` stops no sale: the Provider's own catalog and plans work. It means that the Provider has not proved `registry.host`. Prove it with `createPublisherDomain`. If that host is not the Provider's, such as `raw.githubusercontent.com`, no proof is possible: register the document again from the Provider's own domain, as a new product. `unpublished` means that the product has no published plan, or that the registry does not take it: it lists API products only.",
         "operationId": "getProduct",
         "parameters": [
           {
@@ -12661,6 +12674,7 @@
         ]
       },
       "patch": {
+        "description": "Sets `resource`, and the description, tags and example requests that agents find the product by. `url` cannot change.",
         "operationId": "updateProduct",
         "parameters": [
           {
@@ -12826,6 +12840,7 @@
     },
     "/products/{productId}/plans": {
       "get": {
+        "description": "Use it to find the drafts and the published plans of a product.",
         "operationId": "listPlans",
         "parameters": [
           {
@@ -12969,6 +12984,7 @@
         ]
       },
       "post": {
+        "description": "The plan is a draft: nobody can see it or buy it, and it can change until `publishPlan`. A credit is what the Provider says it is. keelie does not know what a call costs: the Provider's own code reports the credits of each call. So agree on the credits of one call before you set `credits_per_period` and the packs. Amounts are in minor units: 1900 is 19.00 in `usd`.",
         "operationId": "createPlan",
         "parameters": [
           {
@@ -13166,6 +13182,7 @@
     },
     "/products/{productId}:refresh": {
       "post": {
+        "description": "Reads the document at the product's `url` again. Use it after the API changes. The published plans keep their routes: a new route is in no plan until a new plan names it.",
         "operationId": "refreshProduct",
         "parameters": [
           {
@@ -13299,6 +13316,7 @@
     },
     "/publisher-domains": {
       "get": {
+        "description": "The domains the Provider has proved for the Keelie Registry. Each one covers every host under it.",
         "operationId": "listPublisherDomains",
         "parameters": [
           {
@@ -17195,6 +17213,7 @@
     },
     "/usage-counters": {
       "get": {
+        "description": "The calls and the credits that the Provider's own code reported in one month. It is empty until the SDK, or the Provider's own reports, run. Use it to check that a test call arrived.",
         "operationId": "listUsageCounters",
         "parameters": [
           {
