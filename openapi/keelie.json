@@ -2615,6 +2615,49 @@
         "title": "OrgRead",
         "type": "object"
       },
+      "OrgSignUp": {
+        "additionalProperties": false,
+        "description": "What a person's agent sends to make the person's Provider.",
+        "properties": {
+          "name": {
+            "description": "The Provider's name, as shown to its Consumers.",
+            "examples": [
+              "Portal Labs"
+            ],
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "description": "The Provider's host is `{slug}.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it.",
+            "examples": [
+              "portal-labs"
+            ],
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+            "title": "Slug",
+            "type": "string"
+          },
+          "terms_version": {
+            "description": "The version of Keelie's terms that the person agreed to: the date at the top of https://keelie.io/terms, as `YYYY-MM-DD`. An agent must show the person that page and ask. It must not agree for them. keelie keeps the version with the time.",
+            "examples": [
+              "2026-01-31"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "title": "Terms Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "terms_version"
+        ],
+        "title": "OrgSignUp",
+        "type": "object"
+      },
       "OrgUpdate": {
         "additionalProperties": false,
         "description": "A JSON Merge Patch of a Provider (RFC 7386). A member left out stays as it is.\n\n`forbid`: any other member is a 422, not a silent no-op. The slug, the realm and the\nallowance are not the Provider's to write.",
@@ -11561,7 +11604,7 @@
     },
     "/orgs:sign-up": {
       "post": {
-        "description": "Make the Provider of a person who signed up to Sternlie with their agent: the Provider, its realm, and the free plan for the person. No secret is made. A person makes one Provider. Its token then acts for that Provider on every other route.",
+        "description": "Make the Provider of a person who signed up to Sternlie with their agent: the Provider, its realm, and the free plan for the person. No secret is made. A person makes one Provider. Its token then acts for that Provider on every other route. Before the call, show the person https://keelie.io/terms and ask if they agree.",
         "operationId": "signUpOrg",
         "parameters": [
           {
@@ -11591,12 +11634,13 @@
                   "summary": "A person's agent makes their Provider",
                   "value": {
                     "name": "Portal Labs",
-                    "slug": "portal-labs"
+                    "slug": "portal-labs",
+                    "terms_version": "2026-01-31"
                   }
                 }
               },
               "schema": {
-                "$ref": "#/components/schemas/OrgCreate"
+                "$ref": "#/components/schemas/OrgSignUp"
               }
             }
           },
@@ -11670,7 +11714,7 @@
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "`terms-not-current` when `terms_version` is not the version on keelie.io. Also a body that is not valid. `type` says which."
           },
           "429": {
             "content": {
