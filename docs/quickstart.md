@@ -20,9 +20,10 @@ stack, which serves plain http.
 ## 1. Sign up
 
 Set the address of keelie and of its token endpoint once. The examples below read them.
+keelie is in beta, at `api.dev.keelie.io`. This address changes when production opens.
 
 ```bash
-KEELIE=https://api.keelie.io
+KEELIE=https://api.dev.keelie.io
 TOKEN_URL=$KEELIE/realms/keelie/protocol/openid-connect/token
 ```
 
@@ -40,7 +41,7 @@ The answer holds your org and two credentials.
 | Member | What it is | Where it goes |
 |---|---|---|
 | `id` | Your org id. Every token of your Consumers carries it as `org_id`. | The SDK configuration |
-| `issuer` | The issuer of your Consumers' tokens: your own realm, on your own host, `https://{slug}.keelie.io/realms/{id}`. Copy it as it is. | The SDK configuration |
+| `issuer` | The issuer of your Consumers' tokens: your own realm, on your own host, `https://{slug}.dev.keelie.io/realms/{id}`. Copy it as it is. | The SDK configuration |
 | `credential` | Your admin credential. It manages keelie. | Your password manager. **Never put it in your application.** |
 | `sdk_credential` | The credential of the SDK. It can report usage and read your products, and nothing else. | Your application's secrets |
 
