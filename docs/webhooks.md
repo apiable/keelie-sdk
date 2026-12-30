@@ -27,6 +27,7 @@ A webhook is a notification. It is not an invoice, and it moves no money.
 | `allowance.threshold` | You used 80 or 100 percent of your own allowance for new credentials this month. See [Your own allowance](#your-own-allowance). |
 | `subscription.created` | You subscribed a Consumer to a plan. |
 | `subscription.updated` | You changed a subscription, for example its spend cap. Also when the state of its automatic top-up changes. |
+| `subscription.plan_change_announced` | You announced a new price to a Consumer. See [Tell a Consumer about a new price](#tell-a-consumer-about-a-new-price). |
 | `credential.revoked` | A credential was revoked. It mints no new token. |
 
 Each body is JSON with three members:
@@ -59,6 +60,10 @@ The `data` of each event:
   `auto_reload_state` is `failed` or `action_required`, the bank refused a charge, and keelie
   charges nothing more. Ask the Consumer to top up and save a card, or send their new consent in
   `auto_reload`.
+- `subscription.plan_change_announced`: `subscription_id`, `subject_id`, `external_ref` (your own
+  id for the Consumer), `month`, `acceptance_required`, `currency`, and the two plans as `current`
+  and `new`. Each has `plan_id`, `name`, `fee`, `credits_per_period` and `credit_packs`. Prices are
+  in minor units.
 - `credential.revoked`: `id`, `client_id`, `subscription_id` and `revoked_at`.
 
 ## Your own allowance
@@ -91,6 +96,20 @@ Consumers. Pass the warning on to them.
 - While the automatic top-up works, there is no first warning for the credits: keelie buys the next
   pack. A Consumer who still reaches zero gets the event with `percent` 100.
 - After a top-up or in a new month, the warnings start again.
+
+## Tell a Consumer about a new price
+
+When you call `:announce-plan-change`, keelie sends `subscription.plan_change_announced`. keelie sends
+no email to your Consumers and holds no address of them. Write to them the same day, because their 30
+days have started. Tell them:
+
+- The old price and the new one: the fee, the credits and the packs, from `current` and `new`.
+- The first day of the new price: the 1st of `month`, in UTC.
+- What happens if they do nothing. With `acceptance_required`, the subscription ends that day and
+  they pay nothing more. Without it, they pay the new price.
+- How to accept and how to leave: a link to their account page.
+
+If you call the change off, keelie sends no event. Tell them yourself.
 
 ## Check the signature
 

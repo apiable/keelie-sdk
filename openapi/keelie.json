@@ -2959,6 +2959,60 @@
         "title": "PlanCreate",
         "type": "object"
       },
+      "PlanNotice": {
+        "description": "What you announced to the Consumer about `pending_plan_id`.",
+        "properties": {
+          "acceptance_required": {
+            "description": "`true` when the subscription ends at the start of `month` unless the Consumer accepts first. `false` when it moves with no answer.",
+            "examples": [
+              true
+            ],
+            "title": "Acceptance Required",
+            "type": "boolean"
+          },
+          "accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the Consumer accepted. `null` while they have not.",
+            "examples": [
+              "2027-01-04T18:20:00Z"
+            ],
+            "title": "Accepted At"
+          },
+          "announced_at": {
+            "description": "When you announced it.",
+            "examples": [
+              "2026-12-30T09:41:00Z"
+            ],
+            "format": "date-time",
+            "title": "Announced At",
+            "type": "string"
+          },
+          "month": {
+            "description": "The first month on the new plan, `YYYY-MM` in UTC.",
+            "examples": [
+              "2027-02"
+            ],
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "announced_at",
+          "acceptance_required",
+          "accepted_at"
+        ],
+        "title": "PlanNotice",
+        "type": "object"
+      },
       "PlanPage": {
         "description": "A page of one product's plans, drafts included, oldest first.",
         "properties": {
@@ -5707,6 +5761,27 @@
         "title": "SubjectSubscription",
         "type": "object"
       },
+      "SubscriptionAcceptPlanChange": {
+        "additionalProperties": false,
+        "description": "The Consumer accepts the plan change that the Provider announced.",
+        "properties": {
+          "consent_ref": {
+            "description": "Your record that the Consumer accepted the new price: for example the version of your terms they accepted. keelie stores it with the time, because keelie makes the charge.",
+            "examples": [
+              "terms-2027-01"
+            ],
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Consent Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consent_ref"
+        ],
+        "title": "SubscriptionAcceptPlanChange",
+        "type": "object"
+      },
       "SubscriptionAddOnRead": {
         "description": "An add-on, ready for the Consumer to confirm with Stripe.js.\n\nThe payment is the Provider's, in the Provider's Stripe account. Set up Stripe.js with\n`publishable_key` and `stripe_account`, then confirm `client_secret`. The subscription holds\nthe add-on, and the credits reach the balance, when Stripe says the payment succeeded. The\ncard is saved for the renewals.",
         "properties": {
@@ -5797,6 +5872,51 @@
         "title": "SubscriptionAddOnRead",
         "type": "object"
       },
+      "SubscriptionAnnouncePlanChange": {
+        "additionalProperties": false,
+        "description": "The Provider moves a Consumer to another plan version, and tells them first.",
+        "properties": {
+          "business": {
+            "default": false,
+            "description": "`true` when this Consumer is a business: with no answer, it pays the new price from `month`. `false` for a private individual, or when you don't know: they must accept a higher price, or the subscription ends when `month` starts.",
+            "examples": [
+              true
+            ],
+            "title": "Business",
+            "type": "boolean"
+          },
+          "month": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first month at the new price, `YYYY-MM` in UTC, at most 12 months from now. When the new plan costs the Consumer more, it starts at least 30 days from now. Leave it out for the first month allowed.",
+            "examples": [
+              "2027-02"
+            ],
+            "title": "Month"
+          },
+          "plan_id": {
+            "description": "The new plan version: published, of the same product, in the same currency, with the same scopes.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+            ],
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id"
+        ],
+        "title": "SubscriptionAnnouncePlanChange",
+        "type": "object"
+      },
       "SubscriptionBuyAddOn": {
         "additionalProperties": false,
         "description": "The Consumer adds credits to every month from now, pays the rest of this month on your page,\nand agrees to the higher monthly charge.",
@@ -5871,8 +5991,25 @@
         "additionalProperties": false,
         "description": "The plan version a subscription moves to at the start of the next month.",
         "properties": {
+          "consent_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your record that the Consumer agreed to the new price: for example the version of your terms they accepted. Needed when the new plan has a higher fee, or a dearer pack for their automatic top-up. keelie stores it with the time, because keelie makes the charge.",
+            "examples": [
+              "terms-2026-10"
+            ],
+            "title": "Consent Ref"
+          },
           "plan_id": {
-            "description": "The new plan version: published, of the same product, in the same currency. The subscription's own plan takes a pending change back.",
+            "description": "The new plan version: published, of the same product, in the same currency. The subscription's own plan takes back a change that the Consumer asked for.",
             "examples": [
               "01a01e21-6f52-71ff-b46c-fd1b3af0d878"
             ],
@@ -6835,7 +6972,7 @@
                 "type": "null"
               }
             ],
-            "description": "The plan version the subscription moves to at the start of the next month, from `:change-plan`. `null` when no change is pending.",
+            "description": "The plan version the subscription moves to: at the start of the next month after `:change-plan`, or at the start of `plan_notice.month` after `:announce-plan-change`. `null` when no change is pending.",
             "examples": [
               "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
             ],
@@ -6849,6 +6986,25 @@
             "format": "uuid",
             "title": "Plan Id",
             "type": "string"
+          },
+          "plan_notice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanNotice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The change to `pending_plan_id` that you announced with `:announce-plan-change`. Show it to the Consumer until `month`. `null` when no change is pending, or when the Consumer asked for it.",
+            "examples": [
+              {
+                "acceptance_required": true,
+                "accepted_at": "2027-01-04T18:20:00Z",
+                "announced_at": "2026-12-30T09:41:00Z",
+                "month": "2027-02"
+              }
+            ]
           },
           "scopes": {
             "description": "What the Consumer may do, from the plan's scopes at the time it subscribed. Every credential issued on this subscription carries them.",
@@ -8041,7 +8197,7 @@
         "description": "What a Provider sends to register a webhook endpoint.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `subscription.plan_change_announced`: you announced a new price to a Consumer, and must tell them. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold",
@@ -8051,7 +8207,7 @@
             "items": {
               "$ref": "#/components/schemas/WebhookEventType"
             },
-            "maxItems": 5,
+            "maxItems": 6,
             "minItems": 1,
             "title": "Event Types",
             "type": "array"
@@ -8293,7 +8449,7 @@
         "description": "A JSON Merge Patch of a webhook endpoint (RFC 7386).\n\n`forbid`: any other member is a 422. A member left out stays as it is. Every member always\nhas a value, so `null` is a 422. The factories stand for \"left out\" and are never read: the\nservice reads `model_fields_set`. A factory keeps `default` out of the contract.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `subscription.plan_change_announced`: you announced a new price to a Consumer, and must tell them. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold"
@@ -8302,7 +8458,7 @@
             "items": {
               "$ref": "#/components/schemas/WebhookEventType"
             },
-            "maxItems": 5,
+            "maxItems": 6,
             "minItems": 1,
             "title": "Event Types",
             "type": "array"
@@ -8334,6 +8490,7 @@
           "allowance.threshold",
           "subscription.created",
           "subscription.updated",
+          "subscription.plan_change_announced",
           "credential.revoked"
         ],
         "title": "WebhookEventType",
@@ -15918,6 +16075,290 @@
         ]
       }
     },
+    "/subscriptions/{subscriptionId}:accept-plan-change": {
+      "post": {
+        "description": "The Consumer accepts the change that you announced. Call it only when they pressed the button themselves. The new plan still starts in `plan_notice.month`. A second accept changes nothing.",
+        "operationId": "acceptSubscriptionPlanChange",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "accept": {
+                  "summary": "The Consumer agreed on their account page",
+                  "value": {
+                    "consent_ref": "terms-2027-01"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionAcceptPlanChange"
+              }
+            }
+          },
+          "description": "Your record of the Consumer's consent.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionRead"
+                }
+              }
+            },
+            "description": "The subscription, with `plan_notice.accepted_at`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`plan-change-not-allowed` when no announced change waits. Also a body that is not valid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Accept an announced plan change",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:announce-plan-change": {
+      "post": {
+        "description": "You move the Consumer to another plan version, such as the new price of their plan, from the start of a later month. When it costs them more, that month starts at least 30 days from now. A private individual must accept it with `:accept-plan-change`, or the subscription ends when the month starts, with no charge. A business that does nothing pays the new price.\n\n**keelie sends the Consumer no message.** It holds no address of them. It sends you `subscription.plan_change_announced` with both prices: tell the Consumer the same day, and show `plan_notice` on their account page. They can leave with `:cancel` before the month.\n\nThe same announcement again changes nothing. Another one replaces it, and its 30 days start now.",
+        "operationId": "announceSubscriptionPlanChange",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "business": {
+                  "summary": "A business, from a month you choose",
+                  "value": {
+                    "business": true,
+                    "month": "2027-03",
+                    "plan_id": "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+                  }
+                },
+                "individual": {
+                  "summary": "A private individual, from the first month allowed",
+                  "value": {
+                    "plan_id": "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionAnnouncePlanChange"
+              }
+            }
+          },
+          "description": "The plan version, the month, and who it is.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionRead"
+                }
+              }
+            },
+            "description": "The subscription, with the change in `pending_plan_id` and `plan_notice`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription or no plan has this id in the caller's tenant."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`subscription-not-active` when the subscription is not active, or ends with this month. `entity-conflict` when the Consumer asked for a plan change that still waits, or already has a subscription to the new plan."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product, is in another currency or has other scopes, or when `month` is too soon or too late. `detail` names the month. Also a body that is not valid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Move a Consumer to a new price, with notice",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
     "/subscriptions/{subscriptionId}:approve": {
       "post": {
         "operationId": "approveSubscription",
@@ -16464,6 +16905,7 @@
     },
     "/subscriptions/{subscriptionId}:change-plan": {
       "post": {
+        "description": "The Consumer asks for another plan. When it charges their card more, send `consent_ref`: your record that they agreed. To move a Consumer who didn't ask, use `:announce-plan-change`, which tells them first.",
         "operationId": "changeSubscriptionPlan",
         "parameters": [
           {
@@ -16507,6 +16949,7 @@
                 "upgrade": {
                   "summary": "A Consumer moves to a larger plan from next month",
                   "value": {
+                    "consent_ref": "terms-2026-10",
                     "plan_id": "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
                   }
                 }
@@ -16578,7 +17021,7 @@
                 }
               }
             },
-            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product, or is in another currency. Also a body that is not valid."
+            "description": "`plan-change-not-allowed` when the new plan is not published, is of another product, or is in another currency, when it charges the Consumer's card more and `consent_ref` is missing, or when this would take back a change that you announced. Also a body that is not valid."
           },
           "500": {
             "content": {
@@ -18170,6 +18613,120 @@
           }
         ],
         "summary": "Start the payment of a move to a dearer plan now",
+        "tags": [
+          "Subscriptions"
+        ]
+      }
+    },
+    "/subscriptions/{subscriptionId}:withdraw-plan-change": {
+      "post": {
+        "description": "You call off the change that you announced, and the Consumer stays on their plan. Tell them. A change that the Consumer asked for stays. With none announced, nothing changes.",
+        "operationId": "withdrawSubscriptionPlanChange",
+        "parameters": [
+          {
+            "description": "The subscription's id.",
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "description": "The subscription's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd229f3f6b29"
+              ],
+              "format": "uuid",
+              "title": "subscriptionId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionRead"
+                }
+              }
+            },
+            "description": "The subscription, with no announced change."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No subscription has this id in the caller's tenant."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subscriptions:write"
+            ]
+          }
+        ],
+        "summary": "Call off an announced plan change",
         "tags": [
           "Subscriptions"
         ]
