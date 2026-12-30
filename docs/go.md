@@ -295,7 +295,8 @@ AI Catalog paths pass with no token only as sent, exactly.
 
 The guard checks only the paths under the path of your `resource`, such as `/v1`. Your app must
 see the same path as the public `resource`. A proxy or a gateway that strips the prefix, such as
-`/v1`, leaves every route unguarded. Do not strip it in front of the guard.
+`/v1`, leaves every route unguarded. Do not strip it in front of the guard. When a
+token for your API arrives on another path, the guard logs `apiable.token_outside_resource` once.
 
 The verifier's audience must be the `resource` of the metadata, or `TokenGuard` returns an error.
 The verifier's issuer must be the `authorizationServer` of the metadata, exactly, or `TokenGuard`
@@ -648,6 +649,7 @@ keelie.SetLogger(slog.Default())
 | `apiable.key_skipped` | WARN | The SDK could not load one key of the set, or it is under 2048 bits. The rest of the set loads. |
 | `apiable.mcp_refused` | INFO | `MCPGuard` refused a request. |
 | `apiable.caller_stopped` | INFO | A guard refused a caller that has nothing left to spend. |
+| `apiable.token_outside_resource` | WARN | A token for your `resource` came on a path outside it, so the guard did not check it. Your routes are probably served under another path. Logged once per guard. |
 | `apiable.standings_not_read` | WARN | keelie did not say what callers have left. The SDK stops nobody new until it answers. One line for each outage. |
 | `apiable.usage_event_invalid` | WARN | `Record` left out an event that keelie would refuse. |
 | `apiable.usage_sent` | DEBUG | A batch was sent. |

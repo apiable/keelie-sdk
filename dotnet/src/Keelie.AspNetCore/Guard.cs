@@ -47,6 +47,7 @@ internal sealed class Guard
     private readonly string _refusal;
     private readonly byte[] _document;
     private readonly string[] _prefixes;
+    private int _warned;
 
     // A framework can route a request by one of these instead of by its method, such as
     // UseHttpMethodOverride. A request that carries one is never taken for a preflight.
@@ -101,6 +102,7 @@ internal sealed class Guard
         }
         if (!Guarded(context, path))
         {
+            WarnIfOutside(request, path);
             await next(context).ConfigureAwait(false);
             return;
         }
@@ -132,6 +134,59 @@ internal sealed class Guard
             return;
         }
         await handle(claims, stopped, context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Says once that a token for <c>resource</c> came on a path this guard does not check.
+    /// </summary>
+    /// <remarks>
+    /// The caller reached for your API, so the app most likely serves it under another path than
+    /// <c>resource</c> names. The request still passes: an app may have public paths. The token is
+    /// only read here, never trusted.
+    /// </remarks>
+    private void WarnIfOutside(HttpRequest request, string path)
+    {
+        if (Volatile.Read(ref _warned) != 0
+            || HttpMethods.IsOptions(request.Method)
+            || path.StartsWith("/.well-known/", StringComparison.Ordinal))
+        {
+            return;
+        }
+        var token = ProtectedResourceMetadata.BearerToken(request.Headers.Authorization.FirstOrDefault());
+        if (token is not null && AudienceIs(token, _metadata.Resource) && Interlocked.Exchange(ref _warned, 1) == 0)
+        {
+            Log.Warn(
+                Category,
+                "apiable.token_outside_resource resource={Resource} help=\"a token for it came on a path outside it, "
+                + "which is not checked: serve your routes under it\"",
+                _metadata.Resource);
+        }
+    }
+
+    /// <summary>True if the token says it is for <paramref name="resource"/>. Nothing is verified.</summary>
+    private static bool AudienceIs(string token, string resource)
+    {
+        var parts = token.Split('.');
+        if (parts.Length != 3)
+        {
+            return false;
+        }
+        try
+        {
+            var payload = parts[1].Replace('-', '+').Replace('_', '/');
+            using var document = JsonDocument.Parse(Convert.FromBase64String(payload.PadRight((payload.Length + 3) / 4 * 4, '=')));
+            if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("aud", out var audience))
+            {
+                return false;
+            }
+            return audience.ValueKind == JsonValueKind.Array
+                ? audience.EnumerateArray().Any(one => one.ValueKind == JsonValueKind.String && one.ValueEquals(resource))
+                : audience.ValueKind == JsonValueKind.String && audience.ValueEquals(resource);
+        }
+        catch (Exception error) when (error is FormatException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The refusal of a REST API to a caller that has nothing left to spend.</summary>

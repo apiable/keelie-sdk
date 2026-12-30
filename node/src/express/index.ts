@@ -512,6 +512,7 @@ function guard({ verifier, metadata, reporter }: GuardOptions, handle: Handle): 
   }
   const challenge = metadata.challenge();
   const refusal = metadata.challenge("invalid_token");
+  let warned = false;
   return (req, res, next) => {
     const path = rawPath(req);
     if (path === metadata.path && (req.method === "GET" || req.method === "HEAD")) {
@@ -521,6 +522,13 @@ function guard({ verifier, metadata, reporter }: GuardOptions, handle: Handle): 
       return;
     }
     if (!guarded(req, requestPaths(req), metadata)) {
+      if (!warned && isOutside(req, path, metadata)) {
+        warned = true;
+        log.warn(
+          `apiable.token_outside_resource resource=${metadata.resource} help="a token for it came on ` +
+            'a path outside it, which is not checked: serve your routes under it"',
+        );
+      }
       next();
       return;
     }
@@ -547,6 +555,26 @@ function guard({ verifier, metadata, reporter }: GuardOptions, handle: Handle): 
       },
     ).catch((error: unknown) => next(error));
   };
+}
+
+/**
+ * True for a request that the guard passes unchecked, with a token for `resource`.
+ *
+ * The caller reached for your API, so the app most likely serves it under another
+ * path than `resource` names. The request still passes: an app may have public
+ * paths. The token is only read here, never trusted.
+ */
+function isOutside(req: Request, path: string, metadata: ProtectedResourceMetadata): boolean {
+  if (req.method === "OPTIONS" || path.startsWith("/.well-known/")) return false;
+  const parts = bearerToken(req.headers.authorization)?.split(".");
+  if (parts?.length !== 3) return false;
+  try {
+    const payload: unknown = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8"));
+    const audience = (payload as { aud?: unknown } | null)?.aud;
+    return Array.isArray(audience) ? audience.includes(metadata.resource) : audience === metadata.resource;
+  } catch {
+    return false;
+  }
 }
 
 // A framework can route a request with one of these as the method they name.

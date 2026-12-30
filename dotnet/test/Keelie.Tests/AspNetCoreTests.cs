@@ -180,6 +180,34 @@ public sealed class TokenGuardTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_token_for_the_resource_outside_it_is_warned_about_once()
+    {
+        // Other tests write to the log at the same time, so count this event only.
+        static int Warnings() => LogCapture.All.Count(line =>
+            line.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+            && line.Message.StartsWith($"apiable.token_outside_resource resource={Resource} help=", StringComparison.Ordinal));
+        var before = Warnings();
+        foreach (var authorization in new[] { null, "Bearer nope", "Bearer a.b.c", "Bearer a.W10.c", Token(new() { ["aud"] = "https://other.example.com" }) })
+        {
+            using var health = await _app.SendAsync(HttpMethod.Get, "/health", authorization);
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        }
+        using var catalog = await _app.SendAsync(HttpMethod.Get, "/.well-known/ard.json", Token());
+        using var preflight = new HttpRequestMessage(HttpMethod.Options, "/v1/orders/42");
+        preflight.Headers.Add("Origin", "https://app.example.com");
+        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+        preflight.Headers.Add("Authorization", Token());
+        using var passed = await _app.Http.SendAsync(preflight);
+        Assert.Equal(before, Warnings());
+
+        using var first = await _app.SendAsync(HttpMethod.Get, "/health", Token());
+        using var second = await _app.SendAsync(HttpMethod.Get, "/health", Token());
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(before + 1, Warnings());
+    }
+
+    [Fact]
     public async Task An_options_request_that_is_no_preflight_needs_a_token()
     {
         using var admin = await OptionsAsync("/v1/admin");

@@ -84,6 +84,7 @@ module Keelie
         @billing_url = billing_url
         @challenge = metadata.challenge
         @refusal = metadata.challenge("invalid_token")
+        @warned = false
       end
 
       def call(env)
@@ -95,7 +96,10 @@ module Keelie
           return Rack.respond(200, { "content-type" => "application/json" }, @metadata.document,
                               head: method == "HEAD")
         end
-        return @app.call(env) if Rack.preflight?(env) || !Rack.guarded?(method, path, @metadata)
+        if Rack.preflight?(env) || !Rack.guarded?(method, path, @metadata)
+          warn_if_outside(env, path)
+          return @app.call(env)
+        end
 
         token = Keelie.bearer_token(env["HTTP_AUTHORIZATION"])
         return Rack.respond(401, { "www-authenticate" => @challenge }) if token.nil?
@@ -114,6 +118,20 @@ module Keelie
       end
 
       private
+
+      # Say once that a token for +resource+ came on a path this guard does not check.
+      #
+      # The caller reached for your API, so the app most likely serves it under another
+      # path than +resource+ names. The request still passes: an app may have public
+      # paths. The token is only read here, never trusted.
+      def warn_if_outside(env, path)
+        return if @warned || env["REQUEST_METHOD"] == "OPTIONS" || path.start_with?("/.well-known/")
+        return unless Rack.audience?(Keelie.bearer_token(env["HTTP_AUTHORIZATION"]), @metadata.resource)
+
+        @warned = true
+        Log.warn("apiable.token_outside_resource resource=#{@metadata.resource} help=\"a token for it came " \
+                 "on a path outside it, which is not checked: serve your routes under it\"")
+      end
 
       # Serve a request whose token verified. +stopped+ says why its caller may not spend.
       def handle(_claims, stopped, env)
@@ -316,6 +334,18 @@ module Keelie
       # The path of the request as the client sent it, without the query.
       def path(env)
         "#{env["SCRIPT_NAME"]}#{env["PATH_INFO"]}"
+      end
+
+      # @api private
+      # True if the token says it is for +resource+. Nothing is verified.
+      def audience?(token, resource)
+        parts = token.to_s.split(".", -1)
+        return false unless parts.size == 3
+
+        payload = JSON.parse(parts[1].tr("-_", "+/").unpack1("m"))
+        payload.is_a?(Hash) && Array(payload["aud"]).include?(resource)
+      rescue JSON::ParserError, EncodingError
+        false
       end
 
       # @api private

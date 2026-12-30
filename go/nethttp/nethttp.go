@@ -32,13 +32,16 @@ package nethttp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	keelie "github.com/apiable/keelie-sdk/go"
 	"github.com/apiable/keelie-sdk/go/internal/logx"
@@ -268,6 +271,7 @@ func guard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMet
 	challenge := metadata.Challenge("")
 	refusal := metadata.Challenge("invalid_token")
 	document := metadata.Document()
+	var warned atomic.Bool
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.EscapedPath() == metadata.Path() && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -277,6 +281,10 @@ func guard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMet
 				return
 			}
 			if !guarded(r, metadata) {
+				if !warned.Load() && isOutside(r, metadata) && warned.CompareAndSwap(false, true) {
+					logx.Warn("apiable.token_outside_resource", "resource", metadata.Resource(),
+						"help", "a token for it came on a path outside it, which is not checked: serve your routes under it")
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -304,6 +312,40 @@ func guard(verifier *keelie.TokenVerifier, metadata *keelie.ProtectedResourceMet
 			handle(claims, stopped, w, r, next)
 		})
 	}, nil
+}
+
+// isOutside is true for a request that the guard passes unchecked, with a token
+// for the resource.
+//
+// The caller reached for your API, so the app most likely serves it under
+// another path than the resource names. The request still passes: an app may
+// have public paths. The token is only read here, never trusted.
+func isOutside(r *http.Request, metadata *keelie.ProtectedResourceMetadata) bool {
+	if r.Method == http.MethodOptions || strings.HasPrefix(r.URL.Path, "/.well-known/") {
+		return false
+	}
+	token, ok := keelie.BearerToken(r.Header.Get("Authorization"))
+	if !ok {
+		return false
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	var payload struct {
+		Audience any `json:"aud"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return false
+	}
+	if list, ok := payload.Audience.([]any); ok {
+		return slices.Contains(list, any(metadata.Resource()))
+	}
+	return payload.Audience == any(metadata.Resource())
 }
 
 // isPreflight is true for a CORS preflight, which every guard passes with no

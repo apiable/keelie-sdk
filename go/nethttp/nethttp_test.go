@@ -228,6 +228,35 @@ func TestPathsOutsideTheResourcePassUntouched(t *testing.T) {
 	}
 }
 
+func TestATokenForTheResourceOutsideItIsWarnedAboutOnce(t *testing.T) {
+	var out strings.Builder
+	keelie.SetLogger(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { keelie.SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil))) })
+	api := newRESTAPI(t)
+	for _, auth := range []string{"", "Bearer nope", "Bearer a.b.c", "Bearer a.W10.c", bearer(map[string]any{"aud": "https://other.example.com"})} {
+		if res := do(api.handler, "GET", "/health", auth); res.Code != 200 {
+			t.Fatalf("%q: %d", auth, res.Code)
+		}
+	}
+	do(api.handler, "GET", "/.well-known/ard.json", bearer(nil))
+	preflight := httptest.NewRequest("OPTIONS", "/v1/orders/42", nil)
+	preflight.Header.Set("Origin", "https://app.example.com")
+	preflight.Header.Set("Access-Control-Request-Method", "GET")
+	preflight.Header.Set("Authorization", bearer(nil))
+	api.handler.ServeHTTP(httptest.NewRecorder(), preflight)
+	if out.Len() != 0 {
+		t.Fatalf("warned: %s", out.String())
+	}
+	for range 2 {
+		if res := do(api.handler, "GET", "/health", bearer(nil)); res.Code != 200 {
+			t.Fatalf("%d", res.Code)
+		}
+	}
+	if n := strings.Count(out.String(), "msg=apiable.token_outside_resource resource="+tk.Resource); n != 1 || strings.Count(out.String(), "\n") != 1 {
+		t.Fatalf("%s", out.String())
+	}
+}
+
 // A route with no method in its pattern runs for every method, OPTIONS too.
 func TestOnlyACORSPreflightPassesWithNoToken(t *testing.T) {
 	var ran atomic.Int32
