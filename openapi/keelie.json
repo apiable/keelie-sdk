@@ -2056,6 +2056,44 @@
         "title": "MemberRead",
         "type": "object"
       },
+      "NotMoved": {
+        "description": "Consumers who stay on an older version, and why.",
+        "properties": {
+          "consumers": {
+            "description": "How many.",
+            "examples": [
+              2
+            ],
+            "title": "Consumers",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/NotMovedReason",
+            "description": "`not_active`: the subscription is not `active` now, for example `past_due`. `asked_for_a_change`: the Consumer asked for another plan, and that goes first. `has_another_version`: they have a second subscription to a version of this plan. `other_scopes`, `other_currency`: their version differs from this one in that, and only the Consumer can ask for such a change.",
+            "examples": [
+              "not_active"
+            ]
+          }
+        },
+        "required": [
+          "reason",
+          "consumers"
+        ],
+        "title": "NotMoved",
+        "type": "object"
+      },
+      "NotMovedReason": {
+        "description": "Why a Consumer of an older version stays on it.",
+        "enum": [
+          "not_active",
+          "asked_for_a_change",
+          "has_another_version",
+          "other_scopes",
+          "other_currency"
+        ],
+        "title": "NotMovedReason",
+        "type": "string"
+      },
       "OrgCreate": {
         "additionalProperties": false,
         "description": "What a Provider sends to sign up.",
@@ -2957,6 +2995,174 @@
           "pricing"
         ],
         "title": "PlanCreate",
+        "type": "object"
+      },
+      "PlanMoveCreate": {
+        "additionalProperties": false,
+        "description": "Move the Consumers of the older versions of a plan to this version.",
+        "properties": {
+          "business": {
+            "default": false,
+            "description": "`true` only when every one of these Consumers is a business: with no answer, they pay the new price from `month`. `false` when some are private individuals, or when you don't know: whoever pays more must accept, or their subscription ends when `month` starts.",
+            "examples": [
+              false
+            ],
+            "title": "Business",
+            "type": "boolean"
+          },
+          "legal_notice_read": {
+            "default": false,
+            "description": "`false` changes nothing: the answer is a preview. `true` announces the move. Send it only after a person read `legal_notice` and the numbers of the preview, and said yes.",
+            "examples": [
+              true
+            ],
+            "title": "Legal Notice Read",
+            "type": "boolean"
+          },
+          "month": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first month on this version, `YYYY-MM` in UTC, at most 12 months from now. When it costs any of them more, the month starts at least 30 days from now. Leave it out for the first month that starts at least 30 days from now.",
+            "examples": [
+              "2027-03"
+            ],
+            "title": "Month"
+          }
+        },
+        "title": "PlanMoveCreate",
+        "type": "object"
+      },
+      "PlanMoveRead": {
+        "description": "What the move does, or did.",
+        "properties": {
+          "announced": {
+            "description": "How many Consumers this call announced the move for. 0 in a preview.",
+            "examples": [
+              200
+            ],
+            "title": "Announced",
+            "type": "integer"
+          },
+          "announced_before": {
+            "description": "How many had an announcement of a move to this version already. This call leaves them as they are, with the month they were told.",
+            "examples": [
+              0
+            ],
+            "title": "Announced Before",
+            "type": "integer"
+          },
+          "legal_notice": {
+            "description": "Show this to the person who decides, before you send `legal_notice_read`.",
+            "examples": [
+              "Raising the price for customers you already have can be illegal in some countries, for example without their consent, or when your terms don't say why prices can change. The rules depend on where your customers live, and on whether they are businesses or private individuals. Keelie doesn't check this. Before you continue, check your terms and the law in your customers' countries, and ask a lawyer when you aren't sure."
+            ],
+            "title": "Legal Notice",
+            "type": "string"
+          },
+          "month": {
+            "description": "The first month on this version, `YYYY-MM` in UTC.",
+            "examples": [
+              "2027-03"
+            ],
+            "title": "Month",
+            "type": "string"
+          },
+          "must_accept": {
+            "description": "Of those, before this call: how many must accept, or their subscription ends when `month` starts.",
+            "examples": [
+              241
+            ],
+            "title": "Must Accept",
+            "type": "integer"
+          },
+          "not_moved": {
+            "description": "The Consumers who stay on an older version, by reason. Empty when none do.",
+            "examples": [
+              [
+                {
+                  "consumers": 2,
+                  "reason": "not_active"
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NotMoved"
+            },
+            "title": "Not Moved",
+            "type": "array"
+          },
+          "pays_more": {
+            "description": "Of those, before this call: how many pay more, or get less for the same price.",
+            "examples": [
+              241
+            ],
+            "title": "Pays More",
+            "type": "integer"
+          },
+          "plan_id": {
+            "description": "The version they move to.",
+            "examples": [
+              "01a01e21-6f52-71ff-b46c-fd1b3af0d999"
+            ],
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "remaining": {
+            "description": "How many Consumers can still be announced. One call takes 200 at most, so send the same request again until this is 0.",
+            "examples": [
+              41
+            ],
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "webhook_listening": {
+            "description": "Whether a webhook endpoint of yours gets `subscription.plan_change_announced`. When `false`, register one before you announce: that event says whom to write to.",
+            "examples": [
+              true
+            ],
+            "title": "Webhook Listening",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plan_id",
+          "month",
+          "announced",
+          "remaining",
+          "pays_more",
+          "must_accept",
+          "announced_before",
+          "not_moved",
+          "webhook_listening",
+          "legal_notice"
+        ],
+        "title": "PlanMoveRead",
+        "type": "object"
+      },
+      "PlanMoveWithdrawn": {
+        "description": "The announced moves to a plan, called off.",
+        "properties": {
+          "withdrawn": {
+            "description": "How many Consumers stay on the version they have. Tell each of them.",
+            "examples": [
+              241
+            ],
+            "title": "Withdrawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "withdrawn"
+        ],
+        "title": "PlanMoveWithdrawn",
         "type": "object"
       },
       "PlanNotice": {
@@ -12893,6 +13099,144 @@
         ]
       }
     },
+    "/plans/{planId}:move-consumers": {
+      "post": {
+        "description": "Moves the Consumers of the older versions of this plan to this version, from the start of a later month. Without `legal_notice_read` it changes nothing: it answers how many move, how many pay more, and `legal_notice`. Show a person all of that, and send `legal_notice_read: true` only when they say yes. Never send it on your own.\n\nWhoever pays more gets at least 30 days. A private individual must also accept, or their subscription ends when the month starts, with no charge.\n\n**keelie sends the Consumers no message.** For each one, the Provider gets the webhook `subscription.plan_change_announced` and must write to them the same day. Call it off with `withdrawPlanMove`.",
+        "operationId": "movePlanConsumers",
+        "parameters": [
+          {
+            "description": "The plan's id.",
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "description": "The plan's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd1b3af0d878"
+              ],
+              "format": "uuid",
+              "title": "planId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "move": {
+                  "summary": "Announce it, after a person read the notice and said yes",
+                  "value": {
+                    "legal_notice_read": true,
+                    "month": "2027-03"
+                  }
+                },
+                "preview": {
+                  "summary": "See what the move does. Nothing changes",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PlanMoveCreate"
+              }
+            }
+          },
+          "description": "The month, who they are, and the yes.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanMoveRead"
+                }
+              }
+            },
+            "description": "What the move does, or would do."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No plan has this id in the caller's tenant."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`plan-change-not-allowed` when the plan is not published, or when `month` is too soon or too late. `detail` names the month. Also a body that is not valid."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "plans:write"
+            ]
+          }
+        ],
+        "summary": "Move every Consumer to this version",
+        "tags": [
+          "Plans"
+        ]
+      }
+    },
     "/plans/{planId}:publish": {
       "post": {
         "description": "Puts the plan on sale and makes it public. A published plan cannot be changed or deleted, or be a draft again. So check every price, credit and scope with the person first. To change the offer, make a new version with `createPlanVersion`. Publishing a new version takes the version on sale off sale, and the Consumers who are on that one keep it, at its price. A plan with no price needs no Stripe account. A plan with a fee, a paid pack or an add-on does.",
@@ -13146,6 +13490,120 @@
           }
         ],
         "summary": "Put a plan back on sale",
+        "tags": [
+          "Plans"
+        ]
+      }
+    },
+    "/plans/{planId}:withdraw-move": {
+      "post": {
+        "description": "Every Consumer with an announced move to this version stays on the version they have, also the ones who accepted it. It works until the month starts. A move that a Consumer asked for stays. keelie sends the Consumers no message, so tell them.",
+        "operationId": "withdrawPlanMove",
+        "parameters": [
+          {
+            "description": "The plan's id.",
+            "in": "path",
+            "name": "planId",
+            "required": true,
+            "schema": {
+              "description": "The plan's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd1b3af0d878"
+              ],
+              "format": "uuid",
+              "title": "planId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanMoveWithdrawn"
+                }
+              }
+            },
+            "description": "How many moves were called off. 0 when none waited."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No plan has this id in the caller's tenant."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "plans:write"
+            ]
+          }
+        ],
+        "summary": "Call off the move to this version",
         "tags": [
           "Plans"
         ]

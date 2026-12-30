@@ -99,7 +99,7 @@ Consumers. Pass the warning on to them.
 
 ## Tell a Consumer about a new price
 
-When you call `:announce-plan-change`, keelie sends `subscription.plan_change_announced`. keelie sends
+When you call `:announce-plan-change`, or `:move-consumers` for everyone on a plan, keelie sends `subscription.plan_change_announced`. keelie sends
 no email to your Consumers and holds no address of them. Write to them the same day, because their 30
 days have started. Tell them:
 
