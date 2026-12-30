@@ -250,6 +250,9 @@ no login form of its own.
   the public internet: `422`.
 - `DELETE` disconnects your sign-in. A new connect of an agent then fails. An agent that is
   connected already keeps its session until the session ends.
+- To show a person their agents, call `GET /subjects/{subjectId}/agents`. To disconnect one, call
+  `DELETE /subjects/{subjectId}/agents/{agentId}`. The agent then gets no new token. A token that
+  it holds works until it expires.
 
 A token for a person always lives the shortest token lifetime of your own keelie subscription. keelie checks the
 Consumer's credits and spend cap at each refresh. A refused refresh also ends the person's

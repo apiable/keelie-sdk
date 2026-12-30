@@ -5366,6 +5366,71 @@
         "title": "StripeOnboarding",
         "type": "object"
       },
+      "SubjectAgentPage": {
+        "description": "Every agent connected as one Consumer, the first connected first.",
+        "properties": {
+          "items": {
+            "description": "The agents. Empty when there are none, never absent.",
+            "examples": [
+              [
+                {
+                  "connected_at": "2026-10-12T09:45:00Z",
+                  "id": "5f0c2f5e-0a53-5a3e-9d0b-6f6a4b1c7d21",
+                  "name": "Claude"
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SubjectAgentRead"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SubjectAgentPage",
+        "type": "object"
+      },
+      "SubjectAgentRead": {
+        "description": "An agent that a person connected as this Consumer.",
+        "properties": {
+          "connected_at": {
+            "description": "When a person first allowed the agent.",
+            "examples": [
+              "2026-10-12T09:45:00Z"
+            ],
+            "format": "date-time",
+            "title": "Connected At",
+            "type": "string"
+          },
+          "id": {
+            "description": "The agent's id.",
+            "examples": [
+              "5f0c2f5e-0a53-5a3e-9d0b-6f6a4b1c7d21"
+            ],
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "The agent's name, as the agent itself gives it. The consent page showed the same one.",
+            "examples": [
+              "Claude"
+            ],
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "connected_at"
+        ],
+        "title": "SubjectAgentRead",
+        "type": "object"
+      },
       "SubjectCreate": {
         "additionalProperties": false,
         "description": "What a Provider sends to make a Consumer.\n\n`forbid`: a misspelt member is a 422, and a caller cannot send `org_id`, `type` or a Stripe\ncustomer and have it written.",
@@ -14923,6 +14988,262 @@
           }
         ],
         "summary": "Read a Consumer",
+        "tags": [
+          "Consumers"
+        ]
+      }
+    },
+    "/subjects/{subjectId}/agents": {
+      "get": {
+        "description": "The agents that a person signed in with as this Consumer, and allowed on the consent page. An agent stays in the list until it is disconnected here, also when nobody uses it.",
+        "operationId": "listSubjectAgents",
+        "parameters": [
+          {
+            "description": "The Consumer's id.",
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "description": "The Consumer's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd2a1c3b0d11"
+              ],
+              "format": "uuid",
+              "title": "subjectId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectAgentPage"
+                }
+              }
+            },
+            "description": "The Consumer's agents."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No Consumer has this id in the caller's tenant."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The issuer did not answer. `Retry-After` says when."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subjects:read"
+            ]
+          }
+        ],
+        "summary": "List a Consumer's agents",
+        "tags": [
+          "Consumers"
+        ]
+      }
+    },
+    "/subjects/{subjectId}/agents/{agentId}": {
+      "delete": {
+        "description": "The agent gets no new token for this Consumer. A token that it holds works until it expires, 30 minutes at most. The Consumer's other agents stay connected, and what this agent made stays. To connect it again, a person signs in and allows it again.",
+        "operationId": "disconnectSubjectAgent",
+        "parameters": [
+          {
+            "description": "The Consumer's id.",
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "description": "The Consumer's id.",
+              "examples": [
+                "01a01e21-6f52-71ff-b46c-fd2a1c3b0d11"
+              ],
+              "format": "uuid",
+              "title": "subjectId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent's id, from the list of the Consumer's agents.",
+            "in": "path",
+            "name": "agentId",
+            "required": true,
+            "schema": {
+              "description": "The agent's id, from the list of the Consumer's agents.",
+              "examples": [
+                "5f0c2f5e-0a53-5a3e-9d0b-6f6a4b1c7d21"
+              ],
+              "format": "uuid",
+              "title": "agentId",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The agent is disconnected."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No Consumer has this id in the caller's tenant, or the agent is not connected."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The issuer did not answer. `Retry-After` says when."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "subjects:write"
+            ]
+          }
+        ],
+        "summary": "Disconnect a Consumer's agent",
         "tags": [
           "Consumers"
         ]
