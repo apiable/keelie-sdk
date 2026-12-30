@@ -20,7 +20,7 @@ from apiable.standings import StopReason
 from apiable.tokens import Claims, TokenRejected, TokenVerifier
 from apiable.usage import UsageReporter
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "AiCatalog",
