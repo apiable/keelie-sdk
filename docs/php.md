@@ -111,7 +111,8 @@ request with the path of `resource`. A proxy that strips a prefix, or a Slim bas
 path before the guard sees it. For `resource` `https://api.example.com/v1`, a proxy that sends
 `/v1/orders` on as `/orders` makes every route pass the guard with no token. A route with
 `ScopeGuard` then answers `500`. Add the guard where the path still starts with the path of
-`resource`, or register `resource` with the path your app sees.
+`resource`, or register `resource` with the path your app sees. When a token for your API arrives on another
+path, the guard logs `apiable.token_outside_resource`.
 
 Then check it as in steps 6 and 7 of the quickstart.
 
@@ -700,6 +701,7 @@ Keelie\Log::setLogger($logger);
 | `apiable.cache_failed` | warning | A read or a write of your PSR-16 cache failed. The SDK goes on without it. |
 | `apiable.mcp_refused` | info | `McpGuard` refused a request. |
 | `apiable.caller_stopped reason=...` | info | A guard refused a caller that has nothing left to spend. It names the client of the token. |
+| `apiable.token_outside_resource` | warning | A token for your `resource` came on a path outside it, so the guard did not check it. Your routes are probably served under another path. Logged once per guard, which under PHP-FPM is once per request. |
 | `apiable.standings_not_read` | warning | keelie did not say what callers have left. The SDK stops nobody new until it answers. |
 | `apiable.usage_event_invalid reason=...` | warning | `record` left out an event that keelie would refuse. |
 | `apiable.usage_sent` | debug | keelie took a batch. |

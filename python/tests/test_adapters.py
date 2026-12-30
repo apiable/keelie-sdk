@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import pathlib
 import time
 import uuid
@@ -208,6 +209,40 @@ async def test_a_path_outside_the_resource_passes_both_adapters_untouched(
 
     assert response.status_code == 200
     assert bodies == [b"{not json"]
+
+
+@ADAPTERS
+async def test_a_token_for_the_resource_outside_it_is_warned_about_once(
+    adapter: Adapter,
+    verifier: TokenVerifier,
+    signing_key: RSAPrivateKey,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = adapter(_provider, verifier)
+
+    async def get(path: str, token: str | None, method: str = "GET") -> int:
+        headers = {"Origin": ORIGIN, "Access-Control-Request-Method": "GET"}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="https://api.example.test") as c:
+            return (await c.request(method, path, headers=headers)).status_code
+
+    ours = signed_token(signing_key)
+    with caplog.at_level(logging.WARNING, logger="apiable.guard"):
+        for token in (None, "nope", "a.b.c", "a.W10.c", signed_token(signing_key, aud="another-api")):
+            assert await get("/health", token) == 200
+        assert await get("/.well-known/ard.json", ours) == 200
+        assert await get("/api", ours, "OPTIONS") == 200
+        assert caplog.records == []
+        assert await get("/orders", ours) == 200
+        assert await get("/orders", ours) == 200
+
+    [record] = caplog.records
+    assert record.getMessage().startswith(
+        f"apiable.token_outside_resource resource={RESOURCE} help="
+    )
+    assert ours not in record.getMessage()
 
 
 async def test_the_rest_adapter_gives_the_claims_to_the_route(

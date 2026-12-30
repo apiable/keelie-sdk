@@ -274,7 +274,8 @@ the time to make its forms.
 
 The guard checks only the paths under your address. Your app must see the same path as the
 public `resource`. A proxy or a gateway that strips the prefix, such as `/v1`, leaves every route
-unguarded. If your gateway strips the prefix, register the address that your app sees.
+unguarded. If your gateway strips the prefix, register the address that your app sees. When
+a token for your API arrives on another path, the guard logs `apiable.token_outside_resource` once.
 
 The verifier's `audience` must be the `resource` of the metadata, or the guard raises
 `ArgumentError` when it is made. In the same way, the verifier's `issuer` must be the
@@ -597,6 +598,7 @@ Any object with `debug`, `info` and `warn` fits.
 | `apiable.key_skipped` | warn | The SDK could not load one key of the set, or the key is under 2048 bits. The rest of the set loads. Only a key's public part is read, so a key published with its private part still loads. |
 | `apiable.mcp_refused` | info | `McpGuard` refused a request. |
 | `apiable.caller_stopped reason=...` | info | A guard refused a caller that has nothing left to spend. It names the client of the token. |
+| `apiable.token_outside_resource` | warn | A token for your `resource` came on a path outside it, so the guard did not check it. Your routes are probably served under another path. Logged once per guard. |
 | `apiable.standings_not_read` | warn | keelie did not say what callers have left. The SDK stops nobody new until it answers. One line for each outage. |
 | `apiable.usage_event_invalid reason=...` | warn | `record` left out an event that keelie would refuse. |
 | `apiable.usage_sent` | debug | keelie took a batch. |

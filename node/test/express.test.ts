@@ -8,6 +8,7 @@ import { AiCatalog } from "../src/catalog.js";
 import { ProtectedResourceMetadata } from "../src/discovery.js";
 import { aiCatalog, scopeGuard, tokenGuard } from "../src/express/index.js";
 import { SigningKeys } from "../src/keys.js";
+import { setLogger } from "../src/log.js";
 import { ScopeMap } from "../src/scopes.js";
 import { TokenVerifier } from "../src/tokens.js";
 import { FakeIssuer, ISSUER, ORG_ID, RESOURCE, keyPair, listen, sign } from "./support.js";
@@ -166,6 +167,28 @@ for (const [name, express] of [
       const before = resets;
       assert.equal((await get("/v1/admin/reset", undefined, "OPTIONS", preflight)).status, 204);
       assert.equal(resets, before + 1);
+    });
+
+    it("warns once about a token for the resource on a path outside it", async () => {
+      const lines: string[] = [];
+      setLogger({ debug() {}, info() {}, warn: (line) => lines.push(line) });
+      try {
+        const other = await sign(pair, { aud: "https://other.example.com" });
+        for (const auth of [undefined, "Bearer nope", "Bearer a.b.c", "Bearer a.bnVsbA.c", `Bearer ${other}`]) {
+          assert.equal((await get("/health", auth)).status, 200);
+        }
+        await get("/.well-known/ard.json", `Bearer ${token}`);
+        const preflight = { Origin: "https://app.example.com", "Access-Control-Request-Method": "GET" };
+        await get("/v1/orders/42", `Bearer ${token}`, "OPTIONS", preflight);
+        assert.deepEqual([...lines], []);
+        assert.equal((await get("/health", `Bearer ${token}`)).status, 200);
+        assert.equal((await get("/health", `Bearer ${token}`)).status, 200);
+      } finally {
+        setLogger(undefined);
+      }
+      assert.equal(lines.length, 1);
+      assert.ok(lines[0]!.startsWith(`apiable.token_outside_resource resource=${RESOURCE} help=`));
+      assert.ok(!lines[0]!.includes(token));
     });
 
     it("guards an OPTIONS that is not a preflight, as any other method", async () => {

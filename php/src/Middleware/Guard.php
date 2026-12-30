@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keelie\Middleware;
 
 use Keelie\Claims;
+use Keelie\Internal\Base64Url;
 use Keelie\Internal\PathForms;
 use Keelie\Internal\Responses;
 use Keelie\Log;
@@ -58,6 +59,7 @@ abstract class Guard implements MiddlewareInterface
 
     private readonly string $challenge;
     private readonly string $refusal;
+    private bool $warned = false;
 
     /**
      * @param UsageReporter|null $stop the process's one usage reporter. Without it, the
@@ -120,6 +122,8 @@ abstract class Guard implements MiddlewareInterface
             );
         }
         if (!PathForms::guarded($methods, $path, $this->metadata)) {
+            $this->warnIfOutside($request, $path);
+
             return $handler->handle($request);
         }
 
@@ -143,6 +147,31 @@ abstract class Guard implements MiddlewareInterface
         }
 
         return $this->handle($claims, $stopped, $request->withAttribute(self::CLAIMS_ATTRIBUTE, $claims), $handler);
+    }
+
+    /**
+     * Say that a token for `resource` came on a path this guard does not check: once for
+     * each guard, so once for each request under PHP-FPM.
+     *
+     * The caller reached for your API, so the app most likely serves it under another
+     * path than `resource` names. The request still passes: an app may have public
+     * paths. The token is only read here, never trusted.
+     */
+    private function warnIfOutside(ServerRequestInterface $request, string $path): void
+    {
+        if ($this->warned || $request->getMethod() === 'OPTIONS' || str_starts_with($path, '/.well-known/')) {
+            return;
+        }
+        $parts = explode('.', (string) ProtectedResourceMetadata::bearerToken($request->getHeaderLine('Authorization')));
+        $payload = count($parts) === 3 ? json_decode((string) Base64Url::decode($parts[1]), true) : null;
+        if (!is_array($payload) || !in_array($this->metadata->resource, (array) ($payload['aud'] ?? null), true)) {
+            return;
+        }
+        $this->warned = true;
+        Log::warning(
+            "apiable.token_outside_resource resource={$this->metadata->resource} help=\"a token for it came on a "
+            . 'path outside it, which is not checked: serve your routes under it"',
+        );
     }
 
     /**

@@ -275,7 +275,8 @@ a tail, such as `/v1/health`, needs a token too, even when your app serves it ou
 > **Warning:** your app must see the path of the public `resource`, or a tail of it. The guard
 > checks only paths under those. A proxy or gateway that strips the whole path, such as `/v1` of
 > `https://api.example.com/v1`, leaves every route unguarded. Your app then sees `/orders/42`, which
-> is outside the resource.
+> is outside the resource. When a token for your API arrives on such a path, the guard logs
+> `apiable.token_outside_resource` once.
 
 The verifier's `Audience` must be the `Resource` of the metadata, or `UseKeelieTokenGuard` throws
 `ArgumentException` when you add it. In the same way, the verifier's `Issuer` must be the
@@ -629,6 +630,7 @@ ASP.NET Core logs information by default, so the `apiable.token_rejected` lines 
 | `apiable.key_skipped` | Warning |
 | `apiable.mcp_refused` | Information |
 | `apiable.caller_stopped reason=...` | Information |
+| `apiable.token_outside_resource` | Warning |
 | `apiable.standings_not_read` | Warning |
 | `apiable.usage_event_invalid reason=...` | Warning |
 | `apiable.usage_sent` | Debug |

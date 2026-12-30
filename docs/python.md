@@ -25,7 +25,8 @@ The [quickstart](quickstart.md) shows each step with code.
 > **Warning:** the guards check only the paths under your `resource`. Your app must see the same
 > path as the public `resource`. A proxy or a gateway that strips the prefix, such as `/v1`, leaves
 > every route unguarded. Mount the guard where the path that the app receives starts with the path
-> of `resource`.
+> of `resource`. When a token for your API arrives on another path, the guard logs
+> `apiable.token_outside_resource` once.
 
 ### Servers with many workers
 
@@ -559,6 +560,7 @@ token or a secret.
 | `apiable.key_skipped` | WARNING | The SDK could not load one key of the set. The rest of the set loads. Only a key's public part is read, so a key published with its private part still loads. |
 | `apiable.mcp_refused` | INFO | `McpGuard` refused a request. |
 | `apiable.caller_stopped reason=...` | INFO | A guard refused a caller that has nothing left to spend. |
+| `apiable.token_outside_resource` | WARNING | A token for your `resource` came on a path outside it, so the guard did not check it. Your routes are probably served under another path. Logged once per guard. |
 | `apiable.standings_not_read` | WARNING | keelie did not say what callers have left. The SDK stops nobody new until it answers. One line for each outage. |
 | `apiable.usage_event_invalid reason=...` | WARNING | `record()` left out an event that keelie would refuse. |
 | `apiable.usage_not_sent` | WARNING | A batch failed and waits for a retry. |

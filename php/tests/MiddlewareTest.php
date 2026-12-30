@@ -146,6 +146,35 @@ final class MiddlewareTest extends TestCase
         }
     }
 
+    public function testATokenForTheResourceOutsideItIsWarnedAboutOnce(): void
+    {
+        $logs = Support::logs();
+        $get = fn (string $path, ?string $token): int => self::through(
+            Support::request('GET', "https://api.example.com{$path}", $token),
+            new App(),
+            $this->guard,
+        )->getStatusCode();
+        foreach ([null, 'nope', 'a.b.c', 'a.W10.c', Support::token(['aud' => 'https://other.example.com'])] as $token) {
+            self::assertSame(200, $get('/health', $token));
+        }
+        $token = Support::token();
+        $get('/.well-known/ard.json', $token);
+        $preflight = Support::request('OPTIONS', 'https://api.example.com/v1/orders', $token)
+            ->withHeader('Origin', 'https://app.example.com')
+            ->withHeader('Access-Control-Request-Method', 'GET');
+        self::assertSame(200, self::through($preflight, new App(), $this->guard)->getStatusCode());
+        self::assertSame([], $logs->lines);
+        self::assertSame(200, $get('/health', $token));
+        self::assertSame(200, $get('/health', $token));
+
+        self::assertCount(1, $logs->lines);
+        self::assertStringStartsWith(
+            'warning apiable.token_outside_resource resource=' . Support::RESOURCE . ' help=',
+            $logs->lines[0],
+        );
+        self::assertStringNotContainsString($token, $logs->lines[0]);
+    }
+
     /** @return iterable<string, array{string, string, array<string, string>}> */
     public static function notPreflights(): iterable
     {

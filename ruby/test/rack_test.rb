@@ -75,6 +75,30 @@ class RackTest < Minitest::Test
     assert_equal 200, @request.request("OPTIONS", "/v1/orders/42", preflight).status
   end
 
+  def test_warns_once_about_a_token_for_the_resource_on_a_path_outside_it
+    lines = []
+    logger = Object.new
+    logger.define_singleton_method(:warn) { |line| lines << line }
+    %i[info debug].each { |level| logger.define_singleton_method(level) { |_line| nil } }
+    Keelie.logger = logger
+    other = sign(@pair, "aud" => "https://other.example.com")
+    [nil, "Bearer nope", "Bearer a.b.c", "Bearer a.W10.c", "Bearer #{other}"].each do |token|
+      assert_equal 200, get("/health", token).status
+    end
+    token = sign(@pair)
+    get("/.well-known/ard.json", "Bearer #{token}")
+    @request.request("OPTIONS", "/v1/orders/42", "HTTP_AUTHORIZATION" => "Bearer #{token}",
+                                                 "HTTP_ORIGIN" => "https://app.example.com",
+                                                 "HTTP_ACCESS_CONTROL_REQUEST_METHOD" => "GET")
+    assert_empty lines
+    2.times { assert_equal 200, get("/health", "Bearer #{token}").status }
+    assert_equal 1, lines.size
+    assert lines.first.start_with?("apiable.token_outside_resource resource=#{RESOURCE} help=")
+    refute_includes lines.first, token
+  ensure
+    Keelie.logger = nil
+  end
+
   # A router can run an OPTIONS request that is not a preflight: Roda's r.is with no
   # verb, Rails' match via: :all, a bare Rack app. It needs a token like any other.
   def test_guards_an_options_request_that_is_not_a_preflight

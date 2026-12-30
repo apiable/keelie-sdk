@@ -237,7 +237,8 @@ the token when either path is under your address.
 
 **The guard checks only paths under your address.** Your app must see the same path as the public
 `resource`. A proxy or a gateway that strips the prefix, such as `/v1`, leaves every route
-unguarded. Set the proxy to keep the prefix.
+unguarded. Set the proxy to keep the prefix. When a token for your API arrives on another path, the
+guard logs `apiable.token_outside_resource` once.
 
 The verifier's `audience` must be the `resource` of the metadata, or `tokenGuard` throws when you
 make it. In the same way, the verifier's issuer must be the `authorizationServer` of the metadata.

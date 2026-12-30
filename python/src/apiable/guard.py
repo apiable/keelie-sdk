@@ -19,6 +19,7 @@ Two adapters stand on this core:
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 
@@ -61,6 +62,19 @@ async def authenticate(verifier: TokenVerifier, scope: Scope) -> Claims:
     if token is None:
         raise TokenRejected("malformed")
     return await verifier.verify(token)
+
+
+def _audience_is(token: str, resource: str) -> bool:
+    """True if the token says it is for ``resource``. Nothing is verified."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (ValueError, RecursionError):
+        return False
+    audience = payload.get("aud") if isinstance(payload, dict) else None
+    return audience == resource or (isinstance(audience, list) and resource in audience)
 
 
 class Guard:
@@ -117,6 +131,7 @@ class Guard:
         self._reporter = reporter
         self._billing_url = billing_url
         self._refusal = metadata.challenge("invalid_token").encode()
+        self._warned = False
         self._outer = MissingTokenChallenge(self._check, metadata)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -124,6 +139,7 @@ class Guard:
 
     async def _check(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not guarded(scope, self._metadata):
+            self._warn_if_outside(scope)
             await self._app(scope, receive, send)
             return
         try:
@@ -138,6 +154,26 @@ class Guard:
             await respond(send, 401, [(b"www-authenticate", self._refusal)], b"")
             return
         await self.handle(claims, stopped, scope, receive, send)
+
+    def _warn_if_outside(self, scope: Scope) -> None:
+        """Say once that a token for ``resource`` came on a path this guard does not check.
+
+        The caller reached for your API, so the app most likely serves it under another path than
+        ``resource`` names, and nothing there is checked. The request still passes: an app may
+        have public paths. The token is only read here, never trusted.
+        """
+        if self._warned or scope["type"] != "http" or scope["method"] == "OPTIONS":
+            return
+        if str(scope.get("path")).startswith("/.well-known/"):
+            return
+        token = bearer_token(scope)
+        if token is not None and _audience_is(token, self._metadata.resource):
+            self._warned = True
+            logger.warning(
+                'apiable.token_outside_resource resource=%s help="a token for it came on a path '
+                'outside it, which is not checked: serve your routes under it"',
+                self._metadata.resource,
+            )
 
     async def handle(
         self,

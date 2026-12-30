@@ -284,15 +284,21 @@ internal sealed class McpGuard
 /// <summary>The SDK's log lines, from the adapter.</summary>
 internal static class Log
 {
-    internal static void Info(string category, string message, params object?[] args)
+    internal static void Info(string category, string message, params object?[] args) =>
+        Write(Microsoft.Extensions.Logging.LogLevel.Information, category, message, args);
+
+    internal static void Warn(string category, string message, params object?[] args) =>
+        Write(Microsoft.Extensions.Logging.LogLevel.Warning, category, message, args);
+
+    private static void Write(Microsoft.Extensions.Logging.LogLevel level, string category, string message, object?[] args)
     {
         var logger = KeelieLogging.LoggerFactory?.CreateLogger(category);
-        if (logger is null || !logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Information))
+        if (logger is null || !logger.IsEnabled(level))
         {
             return;
         }
 #pragma warning disable CA2254 // Each caller passes a constant template.
-        Microsoft.Extensions.Logging.LoggerExtensions.Log(logger, Microsoft.Extensions.Logging.LogLevel.Information, message, args);
+        Microsoft.Extensions.Logging.LoggerExtensions.Log(logger, level, message, args);
 #pragma warning restore CA2254
     }
 }
