@@ -199,7 +199,7 @@
       "keelie.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Keelie": "[0.1.0, )"
+          "Keelie": "[0.1.1, )"
         }
       }
     },
@@ -504,7 +504,7 @@
       "keelie.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Keelie": "[0.1.0, )"
+          "Keelie": "[0.1.1, )"
         }
       },
       "Microsoft.Extensions.Logging.Abstractions": {
