@@ -2100,7 +2100,7 @@
         "description": "What a Provider sends to sign up.",
         "properties": {
           "name": {
-            "description": "The Provider's name, as shown to its Consumers.",
+            "description": "The Provider's name, as shown to its Consumers. The sign-in page says \"Unverified company\" under it until the Provider proves a domain with `POST /publisher-domains`. Signup refuses the name of a well-known company, and a character that a reader does not see.",
             "examples": [
               "Portal Labs"
             ],
@@ -2110,7 +2110,7 @@
             "type": "string"
           },
           "slug": {
-            "description": "The Provider's host is `{slug}.keelie.io`. During the beta it is `{slug}.dev.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it.",
+            "description": "The Provider's host is `{slug}.keelie.io`. During the beta it is `{slug}.dev.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it. It also refuses the name of a well-known company.",
             "examples": [
               "portal-labs"
             ],
@@ -2707,7 +2707,7 @@
         "description": "What a person's agent sends to make the person's Provider.",
         "properties": {
           "name": {
-            "description": "The Provider's name, as shown to its Consumers.",
+            "description": "The Provider's name, as shown to its Consumers. The sign-in page says \"Unverified company\" under it until the Provider proves a domain with `POST /publisher-domains`. Signup refuses the name of a well-known company, and a character that a reader does not see.",
             "examples": [
               "Portal Labs"
             ],
@@ -2717,7 +2717,7 @@
             "type": "string"
           },
           "slug": {
-            "description": "The Provider's host is `{slug}.keelie.io`. During the beta it is `{slug}.dev.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it.",
+            "description": "The Provider's host is `{slug}.keelie.io`. During the beta it is `{slug}.dev.keelie.io`. That host is in the `iss` of every token of the Provider's Consumers, so the slug can never change. Lowercase letters, digits and inner hyphens, 63 at most. Some names are reserved for Keelie's own hosts. A slug that ends in `-test` is a test lane's, so signup refuses it. It also refuses the name of a well-known company.",
             "examples": [
               "portal-labs"
             ],
@@ -12189,7 +12189,7 @@
     },
     "/orgs/{orgId}:verify-auth-domain": {
       "post": {
-        "description": "The first step to run the Provider's sign-in and consent pages on its own domain, under its brand: a feature of Growth and above. keelie checks the TXT record of `domain_proof` on `getOrg`. Nothing moves until `activateOrgAuthDomain`. It is apart from `createPublisherDomain`, which proves a domain for the Keelie Registry.",
+        "description": "The first step to run the Provider's sign-in and consent pages on its own domain, under its brand: a feature of Growth and above. keelie checks the TXT record of `domain_proof` on `getOrg`. Nothing moves until `activateOrgAuthDomain`. It is apart from `createPublisherDomain`, which proves a domain for the Keelie Registry. Either proof puts the domain on the sign-in page, in place of \"Unverified company\".",
         "operationId": "verifyOrgAuthDomain",
         "parameters": [
           {
@@ -14758,7 +14758,7 @@
         ]
       },
       "post": {
-        "description": "keelie looks up the TXT record at `_keelie-challenge.<domain>` and stores the domain only if the record holds the Provider's proof value: `domain_proof` on `GET /orgs/{orgId}`. From then on the Keelie Registry lists the Provider's products whose URL is on the domain or on a host under it. A domain that another Provider proved before moves to this Provider, and that Provider's entries on it leave the registry. A repeat renews the proof. The proof shows control of the DNS. It does not show that the Provider or the API can be trusted.",
+        "description": "keelie looks up the TXT record at `_keelie-challenge.<domain>` and stores the domain only if the record holds the Provider's proof value: `domain_proof` on `GET /orgs/{orgId}`. From then on the Keelie Registry lists the Provider's products whose URL is on the domain or on a host under it. A domain that another Provider proved before moves to this Provider, and that Provider's entries on it leave the registry. The Provider's sign-in page names a proved domain, in place of \"Unverified company\". A repeat renews the proof. The proof shows control of the DNS. It does not show that the Provider or the API can be trusted.",
         "operationId": "createPublisherDomain",
         "parameters": [
           {
@@ -14896,7 +14896,7 @@
                 }
               }
             },
-            "description": "DNS did not answer, or keelie already runs as many proofs as it will run at once. Nothing was stored. `Retry-After` says when."
+            "description": "DNS or the issuer did not answer, or keelie already runs as many proofs as it will run at once. Nothing was stored. `Retry-After` says when."
           }
         },
         "security": [
@@ -14952,7 +14952,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The domain is gone. A product on it leaves the Keelie Registry on the next read. It stays in the Provider's own catalog."
+            "description": "The domain is gone. A product on it leaves the Keelie Registry on the next read. It stays in the Provider's own catalog. When it was the last proved domain, the Provider's sign-in page says \"Unverified company\" again."
           },
           "401": {
             "content": {
