@@ -1501,6 +1501,22 @@
         "title": "FieldError",
         "type": "object"
       },
+      "GuidePage": {
+        "description": "The guide for agents, or a docs page it links to, by its path on keelie.io.",
+        "enum": [
+          "index.md",
+          "docs/api/errors.md",
+          "docs/how-it-works.md",
+          "docs/quickstart.md",
+          "docs/sdks/index.md",
+          "docs/sdks/key-pair.md",
+          "docs/sdks/without-an-sdk.md",
+          "docs/sell/agent-sign-in.md",
+          "docs/set-up-with-your-agent.md"
+        ],
+        "title": "GuidePage",
+        "type": "string"
+      },
       "Health": {
         "description": "What the service reports about itself to an unauthenticated caller.",
         "properties": {
@@ -9022,6 +9038,79 @@
         "summary": "Revoke a credential",
         "tags": [
           "Credentials"
+        ]
+      }
+    },
+    "/guide": {
+      "get": {
+        "description": "The guide for agents: the steps in order, what only your person can do, the prices and the\nlimits. Read it before you set anything up.\n\nThe guide links to docs pages on keelie.io. Read those here too: send the part of the address\nafter `keelie.io/` as `page`. You need no web access.",
+        "operationId": "getGuide",
+        "parameters": [
+          {
+            "description": "The page to read, by its path on keelie.io. Leave it out for the guide.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GuidePage",
+              "default": "index.md",
+              "description": "The page to read, by its path on keelie.io. Leave it out for the guide."
+            }
+          },
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The page, as Markdown."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Read how to set up Keelie",
+        "tags": [
+          "Guide"
         ]
       }
     },
@@ -19279,6 +19368,10 @@
     {
       "description": "Liveness. Public: it needs no credential.",
       "name": "Status"
+    },
+    {
+      "description": "How to set up Keelie, written for agents. Public: it needs no credential.",
+      "name": "Guide"
     },
     {
       "description": "Providers. Signup is public, because nobody holds a credential before it. Everything else about an org needs one.",
