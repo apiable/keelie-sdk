@@ -2217,7 +2217,7 @@
           },
           "domain_proof": {
             "$ref": "#/components/schemas/DomainProof",
-            "description": "The DNS TXT record that proves a domain belongs to this Provider. The same value proves the staff SSO domain and each publisher domain of the Keelie Registry.",
+            "description": "The DNS TXT record that proves a domain belongs to this Provider. The same value proves the staff SSO domain and each publisher domain.",
             "examples": [
               {
                 "record": "_keelie-challenge.<domain>",
@@ -2505,7 +2505,7 @@
           },
           "domain_proof": {
             "$ref": "#/components/schemas/DomainProof",
-            "description": "The DNS TXT record that proves a domain belongs to this Provider. The same value proves the staff SSO domain and each publisher domain of the Keelie Registry.",
+            "description": "The DNS TXT record that proves a domain belongs to this Provider. The same value proves the staff SSO domain and each publisher domain.",
             "examples": [
               {
                 "record": "_keelie-challenge.<domain>",
@@ -4140,7 +4140,7 @@
           },
           "registry": {
             "$ref": "#/components/schemas/ProductRegistry",
-            "description": "Whether the Keelie Registry lists the product, and the host its entry names as the publisher.",
+            "description": "Whether a proved publisher domain covers the host of the product's URL.",
             "examples": [
               {
                 "host": "api.portal-labs.example",
@@ -4306,7 +4306,7 @@
           },
           "registry": {
             "$ref": "#/components/schemas/ProductRegistry",
-            "description": "Whether the Keelie Registry lists the product, and the host its entry names as the publisher.",
+            "description": "Whether a proved publisher domain covers the host of the product's URL.",
             "examples": [
               {
                 "host": "api.portal-labs.example",
@@ -4401,14 +4401,14 @@
                 "type": "null"
               }
             ],
-            "description": "When Keelie took the entry out, when `state` is `delisted`.",
+            "description": "When Keelie refused the product, when `state` is `delisted`.",
             "examples": [
               null
             ],
             "title": "Delisted At"
           },
           "host": {
-            "description": "The host of the product's URL: the publisher of its registry entry.",
+            "description": "The host of the product's URL, which a publisher domain proves.",
             "examples": [
               "api.portal-labs.example"
             ],
@@ -4424,14 +4424,14 @@
                 "type": "null"
               }
             ],
-            "description": "Why Keelie took the entry out, when `state` is `delisted`, and `null` otherwise. Each value is a rule of the listing policy. To ask for a review, write to registry@keelie.io.",
+            "description": "Why Keelie refused the product, when `state` is `delisted`, and `null` otherwise. To ask for a review, write to support@keelie.io.",
             "examples": [
               null
             ]
           },
           "state": {
             "$ref": "#/components/schemas/RegistryState",
-            "description": "`listed`: the registry lists the product. `unproved`: no proved publisher domain covers `host`, so the registry does not list it; prove one with `POST /publisher-domains`. `unpublished`: the product is not an API product with a published plan, or it is archived, or its org is a test org. `delisted`: Keelie took the entry out under the registry's listing policy. The Provider's own catalog keeps the product in every state.",
+            "description": "`listed`: a proved publisher domain covers `host`, and a plan of the API product is published. `unproved`: no proved publisher domain covers `host`; prove one with `POST /publisher-domains`. `unpublished`: the product is not an API product with a published plan, or it is archived, or its org is a test org. `delisted`: Keelie refused the product, for `reason`. The AI Catalog keeps the product in every state.",
             "examples": [
               "listed"
             ]
@@ -8944,7 +8944,7 @@
     },
     "/ai-catalog": {
       "get": {
-        "description": "What agents read to find the Provider's API. The Provider's own site or API serves it. It is apart from the Keelie Registry: a product is here as soon as a plan of it is published, with no proof of a domain. MCP products are not in it.",
+        "description": "What agents read to find the Provider's API. The Provider's own site or API serves it. A product is here as soon as a plan of it is published, with no proof of a domain. MCP products are not in it.",
         "operationId": "getAiCatalog",
         "parameters": [
           {
@@ -12189,7 +12189,7 @@
     },
     "/orgs/{orgId}:verify-auth-domain": {
       "post": {
-        "description": "The first step to run the Provider's sign-in and consent pages on its own domain, under its brand: a feature of Growth and above. keelie checks the TXT record of `domain_proof` on `getOrg`. Nothing moves until `activateOrgAuthDomain`. It is apart from `createPublisherDomain`, which proves a domain for the Keelie Registry. Either proof puts the domain on the sign-in page, in place of \"Unverified company\".",
+        "description": "The first step to run the Provider's sign-in and consent pages on its own domain, under its brand: a feature of Growth and above. keelie checks the TXT record of `domain_proof` on `getOrg`. Nothing moves until `activateOrgAuthDomain`. It is apart from `createPublisherDomain`, which proves a domain and moves nothing. Either proof puts the domain on the sign-in page, in place of \"Unverified company\".",
         "operationId": "verifyOrgAuthDomain",
         "parameters": [
           {
@@ -13009,7 +13009,7 @@
     },
     "/plans/{planId}:archive": {
       "post": {
-        "description": "No Consumer can subscribe to the plan or move to it, and it leaves the AI Catalog and the Keelie Registry. The Consumers who are on it keep it: it renews at the same price, with the same credits and top-ups, and their credentials work. A move to it that a Consumer already asked for still happens. Put it back on sale with `unarchivePlan`.",
+        "description": "No Consumer can subscribe to the plan or move to it, and it leaves the AI Catalog. The Consumers who are on it keep it: it renews at the same price, with the same credits and top-ups, and their credentials work. A move to it that a Consumer already asked for still happens. Put it back on sale with `unarchivePlan`.",
         "operationId": "archivePlan",
         "parameters": [
           {
@@ -13643,7 +13643,7 @@
     },
     "/products": {
       "get": {
-        "description": "Drafts are included. Read one product with `getProduct` for its routes or tools and its place in the Keelie Registry.",
+        "description": "Drafts are included. Read one product with `getProduct` for its routes or tools and whether a proved domain covers its host.",
         "operationId": "listProducts",
         "parameters": [
           {
@@ -13762,7 +13762,7 @@
         ]
       },
       "post": {
-        "description": "keelie reads the document at `url` once, and keeps each route or tool in it. After the document changes, call `refreshProduct`. `url` cannot change later, and its host is the publisher that the Keelie Registry names. The registry lists the product only after the Provider proves that host with `createPublisherDomain`. So use a document on the Provider's own domain. On a shared host, such as `raw.githubusercontent.com`, the product can be sold but never listed. A product cannot be deleted. It is not public until one of its plans is published.",
+        "description": "keelie reads the document at `url` once, and keeps each route or tool in it. After the document changes, call `refreshProduct`. `url` cannot change later, so use a document on the Provider's own domain. A shared host, such as `raw.githubusercontent.com`, works only while that address stays the same. A product cannot be deleted. It is not public until one of its plans is published.",
         "operationId": "createProduct",
         "parameters": [
           {
@@ -13917,7 +13917,7 @@
     },
     "/products/{productId}": {
       "get": {
-        "description": "The answer has the ids of the routes or tools, which the scopes of a plan name. `registry.state` says whether the Keelie Registry lists the product. `unproved` stops no sale: the Provider's own catalog and plans work. It means that the Provider has not proved `registry.host`. Prove it with `createPublisherDomain`. If that host is not the Provider's, such as `raw.githubusercontent.com`, no proof is possible: register the document again from the Provider's own domain, as a new product. `unpublished` means that the product has no published plan, or that the registry does not take it: it lists API products only.",
+        "description": "The answer has the ids of the routes or tools, which the scopes of a plan name. `registry.state` says whether a proved domain covers `registry.host`. `unproved` stops no sale: the Provider's AI Catalog and plans work. It means that the Provider has not proved `registry.host`. Prove it with `createPublisherDomain`. If that host is not the Provider's, such as `raw.githubusercontent.com`, no proof of it is possible. That stops no sale either. `unpublished` means that the product has no published plan, or that it is an MCP product.",
         "operationId": "getProduct",
         "parameters": [
           {
@@ -14671,7 +14671,7 @@
     },
     "/publisher-domains": {
       "get": {
-        "description": "The domains the Provider has proved for the Keelie Registry. Each one covers every host under it.",
+        "description": "The domains the Provider has proved. Each one covers every host under it.",
         "operationId": "listPublisherDomains",
         "parameters": [
           {
@@ -14758,7 +14758,7 @@
         ]
       },
       "post": {
-        "description": "keelie looks up the TXT record at `_keelie-challenge.<domain>` and stores the domain only if the record holds the Provider's proof value: `domain_proof` on `GET /orgs/{orgId}`. From then on the Keelie Registry lists the Provider's products whose URL is on the domain or on a host under it. A domain that another Provider proved before moves to this Provider, and that Provider's entries on it leave the registry. The Provider's sign-in page names a proved domain, in place of \"Unverified company\". A repeat renews the proof. The proof shows control of the DNS. It does not show that the Provider or the API can be trusted.",
+        "description": "keelie looks up the TXT record at `_keelie-challenge.<domain>` and stores the domain only if the record holds the Provider's proof value: `domain_proof` on `GET /orgs/{orgId}`. The proof covers every host under the domain. The API products published on it are then also in the public list, `GET /agents`, with what the AI Catalog shows. A domain that another Provider proved before moves to this Provider. The Provider's sign-in page names a proved domain, in place of \"Unverified company\". A repeat renews the proof. The proof shows control of the DNS. It does not show that the Provider or the API can be trusted.",
         "operationId": "createPublisherDomain",
         "parameters": [
           {
@@ -14856,7 +14856,7 @@
                 }
               }
             },
-            "description": "The Provider has 20 domains, or the domain is one of keelie's own names, or another Provider proved it at the same moment, or the caller's org is a test org. The registry lists no test org, so a test org proves no domain. Nothing was stored."
+            "description": "The Provider has 20 domains, or the domain is one of keelie's own names, or another Provider proved it at the same moment, or the caller's org is a test org, which proves no domain. Nothing was stored."
           },
           "422": {
             "content": {
@@ -14952,7 +14952,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The domain is gone. A product on it leaves the Keelie Registry on the next read. It stays in the Provider's own catalog. When it was the last proved domain, the Provider's sign-in page says \"Unverified company\" again."
+            "description": "The domain is gone. Its products leave the public list, `GET /agents`, and stay on sale and in the AI Catalog. When it was the last proved domain, the Provider's sign-in page says \"Unverified company\" again."
           },
           "401": {
             "content": {
@@ -20593,7 +20593,7 @@
       "name": "Catalog"
     },
     {
-      "description": "The domains a Provider proves it controls, by a TXT record. The Keelie Registry lists a product only when a proved domain covers the host of its URL, so no Provider can list an entry under another's name.",
+      "description": "The domains a Provider proves it controls, by a TXT record. The Provider's sign-in page names a proved domain, in place of \"Unverified company\".",
       "name": "Publisher domains"
     },
     {
