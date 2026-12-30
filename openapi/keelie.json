@@ -2280,6 +2280,22 @@
             ],
             "title": "Primary Color"
           },
+          "scope_texts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ScopeTextRead"
+            },
+            "description": "What each scope means, by scope, as the consent page shows it. A scope that is not here shows its own name on that page.",
+            "examples": [
+              {
+                "forecasts:read": {
+                  "description": "Read the forecast for any place",
+                  "name": "Weather forecasts"
+                }
+              }
+            ],
+            "title": "Scope Texts",
+            "type": "object"
+          },
           "sdk_credential": {
             "$ref": "#/components/schemas/IssuedCredential",
             "description": "The credential for the SDK. It carries `usage:write` and `products:read` only: it reports usage, reads what a caller may still spend, and reads the AI Catalog. Give the SDK this one, never the admin credential. The secret is in this response only.",
@@ -2552,6 +2568,22 @@
             ],
             "title": "Primary Color"
           },
+          "scope_texts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ScopeTextRead"
+            },
+            "description": "What each scope means, by scope, as the consent page shows it. A scope that is not here shows its own name on that page.",
+            "examples": [
+              {
+                "forecasts:read": {
+                  "description": "Read the forecast for any place",
+                  "name": "Weather forecasts"
+                }
+              }
+            ],
+            "title": "Scope Texts",
+            "type": "object"
+          },
           "secondary_color": {
             "anyOf": [
               {
@@ -2693,6 +2725,42 @@
               "#0b5fff"
             ],
             "title": "Primary Color"
+          },
+          "scope_texts": {
+            "anyOf": [
+              {
+                "maxProperties": 100,
+                "patternProperties": {
+                  "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_.-]*$": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ScopeTextWrite"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "propertyNames": {
+                  "maxLength": 120
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What each scope of your plans means, by scope, for the consent page. It shows there on every plan of Keelie, with or without your own auth domain, and in place of the scope's name. A scope left out stays as it is. 100 scopes at most. Null for a scope removes its text, and null for the member removes them all.",
+            "examples": [
+              {
+                "forecasts:read": {
+                  "description": "Read the forecast for any place",
+                  "name": "Weather forecasts"
+                }
+              }
+            ],
+            "title": "Scope Texts"
           },
           "secondary_color": {
             "anyOf": [
@@ -4701,6 +4769,65 @@
           "capabilities"
         ],
         "title": "ScopeRead",
+        "type": "object"
+      },
+      "ScopeTextRead": {
+        "description": "What one scope means, in the Provider's words.",
+        "properties": {
+          "description": {
+            "description": "What an agent can do with it.",
+            "examples": [
+              "Read the forecast for any place"
+            ],
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "description": "A short name.",
+            "examples": [
+              "Weather forecasts"
+            ],
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "ScopeTextRead",
+        "type": "object"
+      },
+      "ScopeTextWrite": {
+        "additionalProperties": false,
+        "description": "What one scope means, in the Provider's words. Send both members.",
+        "properties": {
+          "description": {
+            "description": "What an agent can do with it, in a few plain words, on one line. Name each thing it can change or spend.",
+            "examples": [
+              "Read the forecast for any place"
+            ],
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "description": "A short name that a customer understands, on one line.",
+            "examples": [
+              "Weather forecasts"
+            ],
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "ScopeTextWrite",
         "type": "object"
       },
       "SearchQuery": {
@@ -8954,7 +9081,7 @@
     },
     "/orgs/{orgId}": {
       "get": {
-        "description": "What is set up: the plan's allowance, the Stripe account, the own auth domain and the brand. `stripe_account` is null until the Provider connects Stripe. No plan with a price can be published before its `charges_enabled` is true. `id`, `issuer` and the products' `resource` are values the SDK needs. `domain_proof` holds the TXT record that proves a domain.",
+        "description": "What is set up: the plan's allowance, the Stripe account, the own auth domain, the brand and what each scope means. `stripe_account` is null until the Provider connects Stripe. No plan with a price can be published before its `charges_enabled` is true. `id`, `issuer` and the products' `resource` are values the SDK needs. `domain_proof` holds the TXT record that proves a domain.",
         "operationId": "getOrg",
         "parameters": [
           {
@@ -9066,7 +9193,7 @@
         ]
       },
       "patch": {
-        "description": "Sets the brand that a Consumer's person sees when they let an agent act for them: the logo and two colours. keelie stores it on any plan. It shows only while the Provider's own auth domain is active, a feature of Growth and above: `:verify-auth-domain`, then `:activate-auth-domain`. While the domain is active, a change shows at once.",
+        "description": "Sets what a Consumer's person sees on the consent page, where they let an agent act for them. `scope_texts` says what each scope of your plans means, in words that person knows: a short name and one line. It shows at once, on every plan. Without it the page shows the scope's own name, such as `forecasts:read`. The brand is the logo and two colours. keelie stores it on any plan. It shows only while the Provider's own auth domain is active, a feature of Growth and above: `:verify-auth-domain`, then `:activate-auth-domain`. While the domain is active, a change shows at once.",
         "operationId": "updateOrg",
         "parameters": [
           {
@@ -9114,6 +9241,17 @@
                     "primary_color": "#0b5fff",
                     "secondary_color": "#003399"
                   }
+                },
+                "scopes": {
+                  "summary": "A Provider says what its scopes mean",
+                  "value": {
+                    "scope_texts": {
+                      "forecasts:read": {
+                        "description": "Read the forecast for any place",
+                        "name": "Weather forecasts"
+                      }
+                    }
+                  }
                 }
               },
               "schema": {
@@ -9121,7 +9259,7 @@
               }
             }
           },
-          "description": "A JSON Merge Patch (RFC 7386). A member left out stays as it is. A member of the brand set to null is removed.",
+          "description": "A JSON Merge Patch (RFC 7386). A member left out stays as it is. A member of the brand set to null is removed. `scope_texts` merges scope by scope.",
           "required": true
         },
         "responses": {
@@ -9173,7 +9311,7 @@
                 }
               }
             },
-            "description": "The body is not a valid merge patch of a Provider: `logo_url` is not an https URL; a colour is not `#rrggbb`. The address of a server is set on the product (`PATCH /products/{productId}`)."
+            "description": "The body is not a valid merge patch of a Provider: `logo_url` is not an https URL; a colour is not `#rrggbb`; a text of a scope is too long, or has a line break or a brace. `too-many-scope-texts` when the Provider would keep more than 100. The address of a server is set on the product (`PATCH /products/{productId}`)."
           },
           "500": {
             "content": {
