@@ -205,9 +205,14 @@ not have to list them.
 The person's Consumer is set before the person signs in. When you connect your own sign-in
 (below), keelie links each person to the Consumer whose `external_ref` is their `sub` there.
 Otherwise an operator sets it. A person with no Consumer, or
-with a Consumer that has no live subscription, gets no token. Neither does a person whose agent
-asks for a capability that the Consumer's plan does not grant. The answer is `400` with
+with a Consumer that has no live subscription, gets no token. The answer is `400` with
 `{"error": "unauthorized_client"}`.
+
+An agent can ask for more than the Consumer's plan grants. Some agents ask for every scope of all
+your plans. The token then carries only the scopes that the plan grants, and `scope` in the answer
+lists them. When the plan changes, the next refresh follows the new plan. If
+the plan grants none of the scopes that the agent asks for, the person gets no token, with the
+same answer as above. The page on which the person agrees lists every scope the agent asked for.
 
 When you report use for a token for a person, send `consumer_id` with each event, beside `azp`
 as `client_id`. The call then burns the credits of that Consumer. The SDK reads `consumer_id`
