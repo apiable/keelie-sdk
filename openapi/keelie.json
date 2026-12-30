@@ -1506,6 +1506,7 @@
         "enum": [
           "index.md",
           "docs/api/errors.md",
+          "docs/operate/webhooks.md",
           "docs/how-it-works.md",
           "docs/quickstart.md",
           "docs/sdks/index.md",
@@ -8484,6 +8485,21 @@
             "title": "Id",
             "type": "string"
           },
+          "public_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "keelie's public key, `whpk_` and base64. It is not a secret. Check the `v2a` signature in the `webhook-signature` header of each message with it and with this endpoint's `id`, as the Standard Webhooks specification says. `null` while webhooks are not set up on this keelie.",
+            "examples": [
+              "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+            ],
+            "title": "Public Key"
+          },
           "secret": {
             "description": "The signing secret, `whsec_` and base64. **Shown once.** Check the `webhook-signature` header of each message with it, as the Standard Webhooks specification says. Store it now.",
             "examples": [
@@ -8532,6 +8548,7 @@
                     "usage.threshold"
                   ],
                   "id": "01a01e21-6f52-71ff-b46c-fd3a5e0c7b21",
+                  "public_key": "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
                   "status": "active",
                   "url": "https://api.portal-labs.example/keelie-events"
                 }
@@ -8614,6 +8631,21 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "public_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "keelie's public key, `whpk_` and base64. It is not a secret. Check the `v2a` signature in the `webhook-signature` header of each message with it and with this endpoint's `id`, as the Standard Webhooks specification says. `null` while webhooks are not set up on this keelie.",
+            "examples": [
+              "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w="
+            ],
+            "title": "Public Key"
           },
           "status": {
             "$ref": "#/components/schemas/WebhookEndpointStatus",
@@ -19654,6 +19686,7 @@
     },
     "/webhook-endpoints": {
       "get": {
+        "description": "`status` says whether keelie still sends to it, and `disabled_reason` why it stopped.",
         "operationId": "listWebhookEndpoints",
         "parameters": [
           {
@@ -19879,6 +19912,7 @@
     },
     "/webhook-endpoints/{webhookEndpointId}": {
       "delete": {
+        "description": "keelie sends nothing more to it, also not the events that wait for another try. To stop\nfor a while, set `status` to `disabled` instead.",
         "operationId": "deleteWebhookEndpoint",
         "parameters": [
           {
@@ -20094,6 +20128,7 @@
         ]
       },
       "patch": {
+        "description": "`event_types` replaces the whole list, so send the events to keep too. `status` `active`\nstarts an endpoint that keelie disabled. The events of the time between are not sent.",
         "operationId": "updateWebhookEndpoint",
         "parameters": [
           {
@@ -20235,6 +20270,7 @@
     },
     "/webhook-endpoints/{webhookEndpointId}/deliveries": {
       "get": {
+        "description": "What keelie sent to the endpoint: each event, how many tries, the last status code and why\nthe last try failed. Read it after a test, to see that the endpoint accepts the messages.",
         "operationId": "listWebhookDeliveries",
         "parameters": [
           {
@@ -20373,6 +20409,146 @@
           }
         ],
         "summary": "List the deliveries of a webhook endpoint",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "/webhook-endpoints:register": {
+      "post": {
+        "description": "keelie then sends each event to the URL as a signed `POST`. keelie sends no email to a\nConsumer, so without an endpoint nobody learns from keelie which Consumer to write to.\n\nThe receiving code must check each message: the `v2a` signature in the `webhook-signature`\nheader, with `public_key` and the endpoint's `id`. `public_key` is not a secret, so it can be\nin the code. The webhooks page of the docs has the code. Put the receiving route live first:\nkeelie disables an endpoint that fails every try for about 75 hours.\n\nA second call registers a second endpoint, and each event then arrives twice. List the\nendpoints before you register one.",
+        "operationId": "registerWebhookEndpoint",
+        "parameters": [
+          {
+            "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+            "examples": {
+              "default": {
+                "value": "2026-10-08"
+              }
+            },
+            "in": "header",
+            "name": "X-API-Version",
+            "required": false,
+            "schema": {
+              "default": "2026-10-08",
+              "description": "Pins the API version, as a release date. Pin the newest release, and no breaking change reaches you until you choose a newer date. Without it you get the baseline (2026-10-08). A date between two releases gets the earlier one; a date before the baseline is not served.",
+              "format": "date",
+              "title": "X-Api-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "price-change": {
+                  "summary": "A Provider asks to be told whom to write to about a new price",
+                  "value": {
+                    "event_types": [
+                      "subscription.plan_change_announced",
+                      "usage.threshold"
+                    ],
+                    "url": "https://api.portal-labs.example/keelie-events"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEndpointCreate"
+              }
+            }
+          },
+          "description": "The URL and the events it receives.",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointRead"
+                }
+              }
+            },
+            "description": "The endpoint, with the public key that checks its messages. No secret.",
+            "headers": {
+              "Location": {
+                "description": "The new endpoint's path, `/webhook-endpoints/{webhookEndpointId}`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No credential, or a credential that does not verify. `WWW-Authenticate` says which (RFC 6750 §3)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The credential verifies and lacks the scope this operation needs."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The Provider already has 10 webhook endpoints."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not valid. `errors` says which member."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Webhooks are not set up on this keelie yet. Nothing was created."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "webhooks:write"
+            ]
+          }
+        ],
+        "summary": "Register a webhook endpoint without a secret",
         "tags": [
           "Webhooks"
         ]

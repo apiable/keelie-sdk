@@ -8,12 +8,22 @@ A webhook is a notification. It is not an invoice, and it moves no money.
 
 ## Register an endpoint
 
-- Send `POST /webhook-endpoints` with `url` and `event_types`. Your credential needs the scope
-  `webhooks:write`.
+There are two ways. They differ only in how you check the messages:
+
+| | You check with | Use it when |
+|---|---|---|
+| `POST /webhook-endpoints:register` | keelie's public key, which is not a secret | An agent sets it up, or you want no secret to keep |
+| `POST /webhook-endpoints` | A secret, shown once | Your webhook library checks a secret only |
+
+- Send `url` and `event_types`. Your credential needs the scope `webhooks:write`.
+- Your agent can do it with the tool `registerWebhookEndpoint` of keelie's MCP server.
 - The URL uses `https` on port 443 and has a host name. It has no user and no fragment. The
   address must be on the public internet.
-- The answer holds `secret`, which starts with `whsec_`. **keelie shows the secret once.** Store
-  it now. keelie cannot show it again.
+- Both answers hold `id` and `public_key`, which starts with `whpk_`. Your code needs both for the
+  check. You can read them again at any time.
+- The answer of `POST /webhook-endpoints` also holds `secret`, which starts with `whsec_`. **keelie
+  shows the secret once.** Store it now. keelie cannot show it again.
+- Put your route live before you register it. keelie disables an endpoint that fails every try.
 - You can register at most 10 endpoints.
 - `GET /webhook-endpoints` lists your endpoints. `PATCH` and `DELETE` on
   `/webhook-endpoints/{webhookEndpointId}` change or remove one. Reads need `webhooks:read`.
@@ -119,7 +129,49 @@ Each message carries three headers:
 |---|---|
 | `webhook-id` | The message id, for example `msg_01a01e216f5271ffb46cfd3b7d1e8c42`. It is the same on every try. |
 | `webhook-timestamp` | The time of this try, in seconds since 1970-01-01 UTC. |
-| `webhook-signature` | One or more signatures, separated by a space. Each one is `v1,` and base64. |
+| `webhook-signature` | Two signatures, separated by a space: `v1,` and `v2a,`, each followed by base64. |
+
+Check one of the two. `v2a` needs the public key, and `v1` needs the secret. Refuse a message that
+fails the check, because anyone can send a request to your URL.
+
+### With the public key
+
+Use a Standard Webhooks library, version 1.4.2 or later. In Python, install
+`standardwebhooks[asymmetric]`:
+
+```python
+from standardwebhooks.webhooks import WebhookAsymmetric
+
+webhook = WebhookAsymmetric(endpoint_id, [public_key])
+payload = webhook.verify(raw_body, headers)
+```
+
+In JavaScript, install `standardwebhooks`:
+
+```javascript
+import { WebhookAsymmetric } from "standardwebhooks";
+
+const webhook = new WebhookAsymmetric(endpointId, [publicKey]);
+const payload = webhook.verify(rawBody, headers);
+```
+
+- `endpoint_id` is the `id` of your endpoint, and `public_key` is its `public_key`. Keep them in your
+  settings. Never take either of them from the message.
+- `raw_body` is the body as it arrived. Do not parse it before the check.
+- The library refuses a message whose timestamp is more than 5 minutes from your clock.
+
+Without a library, do these steps:
+
+1. Read the body as raw bytes. Do not parse it and serialize it again before the check.
+2. Remove `whpk_` from the public key. Decode the rest with standard base64. The result is an
+   ed25519 public key of 32 bytes.
+3. Make the signed content: `{endpoint id}.{webhook-id}.{webhook-timestamp}.{body}`.
+4. Compute the SHA-256 of the signed content. Use the 32 raw bytes, not hex.
+5. Decode the `v2a,` signature in the header with standard base64. Check it as an ed25519 signature
+   of those 32 bytes. Accept the message if it is valid.
+6. Refuse a message whose timestamp is more than 5 minutes from your clock.
+
+### With the secret
 
 Do these steps for each message:
 
@@ -132,7 +184,8 @@ Do these steps for each message:
    Accept the message if one of them is equal.
 6. Refuse a message whose timestamp is more than 5 minutes from your clock.
 
-You can use a Standard Webhooks library instead of these steps. It does the same check:
+You can use a Standard Webhooks library instead of these steps. It does the same check. Any version
+works:
 
 ```python
 from standardwebhooks.webhooks import Webhook
