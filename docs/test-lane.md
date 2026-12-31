@@ -6,7 +6,14 @@ pay there with Stripe's test cards, and no money moves.
 
 During keelie's beta every org charges in Stripe's test mode, so you need no test lane yet.
 
-## Open the test lane
+## Open the test lane through your agent
+
+If your agent set you up, ask it to open your test lane. It calls `startOrgTestLane` on keelie's MCP
+server, which makes no secret. Then it sends `test_lane: true` with a tool, and that tool works in
+the test lane: it makes a product, publishes a plan, connects Stripe or registers a public key there.
+Without `test_lane`, a tool works in your live org.
+
+## Open the test lane with the API
 
 - Send `POST /orgs/{orgId}:open-test-lane` with the admin credential of your live org. The
   credential needs the scope `orgs:write`.
