@@ -23,7 +23,9 @@ There are two ways. They differ only in how you check the messages:
   check. You can read them again at any time.
 - The answer of `POST /webhook-endpoints` also holds `secret`, which starts with `whsec_`. **keelie
   shows the secret once.** Store it now. keelie cannot show it again.
-- Put your route live before you register it. keelie disables an endpoint that fails every try.
+- Put your route live before you register it. keelie disables an endpoint that fails every try. Your
+  route can check a message only when it has the `id` and `public_key`, so deploy it once more with
+  those. Until then, refuse every message.
 - You can register at most 10 endpoints.
 - `GET /webhook-endpoints` lists your endpoints. `PATCH` and `DELETE` on
   `/webhook-endpoints/{webhookEndpointId}` change or remove one. Reads need `webhooks:read`.
@@ -36,7 +38,7 @@ There are two ways. They differ only in how you check the messages:
 | `usage.threshold` | A Consumer is close to a limit, or reached it. See [Warn a Consumer before their calls stop](#warn-a-consumer-before-their-calls-stop). |
 | `allowance.threshold` | You used 80 or 100 percent of your own allowance for new credentials this month. See [Your own allowance](#your-own-allowance). |
 | `subscription.created` | You subscribed a Consumer to a plan. |
-| `subscription.updated` | You changed a subscription, for example its spend cap. Also when the state of its automatic top-up changes. |
+| `subscription.updated` | A subscription changed: its plan, its spend cap, or its `status`, for example to `past_due`, `suspended` or `canceled`. Also when the state of its automatic top-up changes. |
 | `subscription.plan_change_announced` | You announced a new price to a Consumer. See [Tell a Consumer about a new price](#tell-a-consumer-about-a-new-price). |
 | `credential.revoked` | A credential was revoked. It mints no new token. |
 

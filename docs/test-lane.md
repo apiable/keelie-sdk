@@ -4,6 +4,8 @@ This page is for a Provider who wants to try its paid plans before it charges an
 lane is a second org, linked to your live org. It charges in Stripe's test mode. Your Consumers
 pay there with Stripe's test cards, and no money moves.
 
+During keelie's beta every org charges in Stripe's test mode, so you need no test lane yet.
+
 ## Open the test lane
 
 - Send `POST /orgs/{orgId}:open-test-lane` with the admin credential of your live org. The
