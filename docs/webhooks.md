@@ -36,6 +36,7 @@ There are two ways. They differ only in how you check the messages:
 | Event | When keelie sends it |
 |---|---|
 | `usage.threshold` | A Consumer is close to a limit, or reached it. See [Warn a Consumer before their calls stop](#warn-a-consumer-before-their-calls-stop). |
+| `usage.reports_stopped` | Consumers still fetch tokens for one of your products, and your API reports no more use. See [Your API stopped reporting use](#your-api-stopped-reporting-use). |
 | `allowance.threshold` | You used 80 or 100 percent of your own allowance for new credentials this month. See [Your own allowance](#your-own-allowance). |
 | `subscription.created` | You subscribed a Consumer to a plan. |
 | `subscription.updated` | A subscription changed: its plan, its spend cap, or its `status`, for example to `past_due`, `suspended` or `canceled`. Also when the state of its automatic top-up changes. |
@@ -65,6 +66,7 @@ The `data` of each event:
 
 - `usage.threshold`: `subscription_id`, `spent`, `limit`, `limit_applied` (`credits`, `spend_cap`
   or `cost_ceiling`) and `percent`.
+- `usage.reports_stopped`: `product_id`, `last_reported_at` and `last_token_at`.
 - `allowance.threshold`: `used`, `total`, `percent` and `resets_at`.
 - `subscription.created` and `subscription.updated`: `id`, `subject_id`, `plan_id`, `status`,
   `spend_cap` (`null` when there is none), `spend_alert_percent`, `auto_reload` (`threshold`,
@@ -89,6 +91,18 @@ token of the month. keelie sends `allowance.threshold` when 80 percent is used, 
   number is 80 or 100 percent used, keelie sends the event again.
 - `GET /orgs/{orgId}` shows the same numbers at any time: `allowance_used`, `allowance_total` and
   `allowance_resets_at`.
+
+## Your API stopped reporting use
+
+The SDK in your API reports each call to keelie. When it can't, your API goes on answering, and the
+calls are free. keelie sends `usage.reports_stopped` when Consumers who had used a product still
+fetch tokens for it, and no use of it arrived for about an hour.
+
+- The usual cause is the SDK's credential: it was revoked, or it is missing after a deploy. Look in
+  your API's log for the SDK's errors. Another cause is a deploy without the SDK.
+- keelie sends it once. When use is reported again and later stops, keelie sends it again.
+- It is a sign and not proof. It also comes when Consumers fetch tokens and make no call.
+- It does not come for a product that never reported use, or that nobody fetches tokens for.
 
 ## Warn a Consumer before their calls stop
 

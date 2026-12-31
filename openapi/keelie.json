@@ -7215,7 +7215,7 @@
             ]
           },
           "scopes": {
-            "description": "What the Consumer may do, from the plan's scopes at the time it subscribed. Every credential issued on this subscription carries them.",
+            "description": "What the Consumer may do: the scopes of the plan it is on. Each new token of every credential of this subscription carries them, also after a plan change.",
             "examples": [
               [
                 "portal:write"
@@ -8405,7 +8405,7 @@
         "description": "What a Provider sends to register a webhook endpoint.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `subscription.plan_change_announced`: you announced a new price to a Consumer, and must tell them. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `usage.reports_stopped`: Consumers still fetch tokens for one of your products, and your API reports no more use, so their calls may be free. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `subscription.plan_change_announced`: you announced a new price to a Consumer, and must tell them. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold",
@@ -8415,7 +8415,7 @@
             "items": {
               "$ref": "#/components/schemas/WebhookEventType"
             },
-            "maxItems": 6,
+            "maxItems": 7,
             "minItems": 1,
             "title": "Event Types",
             "type": "array"
@@ -8688,7 +8688,7 @@
         "description": "A JSON Merge Patch of a webhook endpoint (RFC 7386).\n\n`forbid`: any other member is a 422. A member left out stays as it is. Every member always\nhas a value, so `null` is a 422. The factories stand for \"left out\" and are never read: the\nservice reads `model_fields_set`. A factory keeps `default` out of the contract.",
         "properties": {
           "event_types": {
-            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `subscription.plan_change_announced`: you announced a new price to a Consumer, and must tell them. `credential.revoked`: a credential stopped working.",
+            "description": "The events this endpoint receives, at least one. `usage.threshold`: a Consumer reached the alert level of their spend limit or of their credits, or used all of it. `usage.reports_stopped`: Consumers still fetch tokens for one of your products, and your API reports no more use, so their calls may be free. `allowance.threshold`: you used 80 or 100 percent of your own allowance for new credentials this month. `subscription.created` and `subscription.updated`: a subscription was made or changed. `subscription.plan_change_announced`: you announced a new price to a Consumer, and must tell them. `credential.revoked`: a credential stopped working.",
             "examples": [
               [
                 "usage.threshold"
@@ -8697,7 +8697,7 @@
             "items": {
               "$ref": "#/components/schemas/WebhookEventType"
             },
-            "maxItems": 6,
+            "maxItems": 7,
             "minItems": 1,
             "title": "Event Types",
             "type": "array"
@@ -8726,6 +8726,7 @@
         "description": "An event keelie sends to a webhook endpoint.",
         "enum": [
           "usage.threshold",
+          "usage.reports_stopped",
           "allowance.threshold",
           "subscription.created",
           "subscription.updated",
@@ -17396,7 +17397,7 @@
     },
     "/subscriptions/{subscriptionId}:change-plan": {
       "post": {
-        "description": "The Consumer asks for another plan. When it charges their card more, send `consent_ref`: your record that they agreed. To move a Consumer who didn't ask, use `:announce-plan-change`, which tells them first.",
+        "description": "The Consumer asks for another plan. When it charges their card more, send `consent_ref`: your record that they agreed. From the start of the month they hold the new plan's scopes, and no others. To move a Consumer who didn't ask, use `:announce-plan-change`, which tells them first.",
         "operationId": "changeSubscriptionPlan",
         "parameters": [
           {
@@ -17523,6 +17524,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The issuer did not answer. Nothing was changed. Try again."
           }
         },
         "security": [
@@ -18284,7 +18295,7 @@
                 }
               }
             },
-            "description": "A Stripe Checkout page in the Provider's Stripe account, or an upgrade made already when free. Send the Consumer to `url`. The subscription moves to the new plan when Stripe says the payment succeeded."
+            "description": "A Stripe Checkout page in the Provider's Stripe account, or an upgrade made already when free. Send the Consumer to `url`. The subscription moves to the new plan, and gets exactly that plan's scopes, when Stripe says the payment succeeded."
           },
           "401": {
             "content": {
@@ -19023,7 +19034,7 @@
                 }
               }
             },
-            "description": "A payment in the Provider's Stripe account, for the Consumer to confirm with Stripe.js, or an upgrade made already when free. The subscription moves to the new plan when Stripe says the payment succeeded."
+            "description": "A payment in the Provider's Stripe account, for the Consumer to confirm with Stripe.js, or an upgrade made already when free. The subscription moves to the new plan, and gets exactly that plan's scopes, when Stripe says the payment succeeded."
           },
           "401": {
             "content": {
